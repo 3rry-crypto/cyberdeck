@@ -246,6 +246,8 @@ class Aria:
             (["ecoute", "ecoute moi"], self.cmd_ecouter),
             (["tais toi", "silence", "chut", "coupe ta voix", "voix off"], self.cmd_taire),
             (["reparle", "voix on", "active ta voix", "remets ta voix"], self.cmd_reparler),
+            (["verification", "verifie avant", "verifier avant", "envoi direct", "envoie direct"],
+             self.cmd_verification),
             (["retiens que", "retiens qu", "retiens bien que", "souviens toi que", "souviens toi qu",
               "note que", "note qu", "n oublie pas que", "n oublie pas qu"],
              self.cmd_retenir),
@@ -501,6 +503,7 @@ class Aria:
         t.add_row("(n'importe quoi d'autre)", "Discussion libre avec le modèle local")
         t.add_row("écoute", "Lui parler au micro (F5 dans l'interface)")
         t.add_row("tais-toi / reparle", "Couper / remettre sa voix")
+        t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
         t.add_row("quitter", "Mettre l'IA en veille")
         console.print(Panel(t, title="[bold]COMMANDES[/]", border_style="yellow", expand=False))
 
@@ -818,7 +821,7 @@ class Aria:
         if not texte:
             self.voix.parler("Je n'ai pas bien compris. Tu peux répéter ?")
             return
-        if self.config.get("voix", {}).get("verifier_avant_envoi", True):
+        if self.verification_active():
             texte = self.verifier_transcription(texte)
             if not texte:
                 self.voix.parler("Message annulé.", style="dim")
@@ -871,6 +874,31 @@ class Aria:
         if "erreur" in resultat:
             raise resultat["erreur"]
         return resultat.get("son")
+
+    def verification_active(self) -> bool:
+        """Vérifier la phrase dictée avant de l'envoyer ? Le choix fait avec la commande
+        « vérification » (gardé dans memoire.json) passe avant celui de config.json."""
+        choix = self.memoire.get("verifier_avant_envoi")
+        if choix is None:
+            choix = self.config.get("voix", {}).get("verifier_avant_envoi", True)
+        return bool(choix)
+
+    def cmd_verification(self, phrase: str) -> None:
+        """« vérification on / off » (ou F6 dans l'interface) : sans précision, on inverse."""
+        mots = phrase.split()
+        if any(m in mots for m in ("off", "desactive", "desactiver", "coupe", "arrete", "sans", "direct",
+                                   "non")):
+            active = False
+        elif any(m in mots for m in ("on", "active", "activer", "remets", "avec", "oui")):
+            active = True
+        else:
+            active = not self.verification_active()
+        self.memoire["verifier_avant_envoi"] = active
+        sauver_memoire(self.memoire)
+        if active:
+            self.voix.parler("Vérification activée : je t'affiche ce que j'ai compris avant de l'envoyer.")
+        else:
+            self.voix.parler("Vérification désactivée : ce que tu dis au micro part directement.")
 
     def cmd_taire(self, _phrase: str) -> None:
         self.parole.taire()

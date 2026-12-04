@@ -238,6 +238,7 @@ class AriaApp(App):
         Binding("ctrl+l", "effacer", "Effacer l'écran"),
         Binding("escape", "passer", "Passer l'animation", show=False),
         Binding("f5", "ecouter", "Parler"),
+        Binding("f6", "verification", "Vérif. on/off"),
         Binding("f1", "commande('aide')", "Aide"),
         Binding("f2", "commande('état')", "État"),
         Binding("f3", "commande('journal')", "Journal"),
@@ -462,6 +463,13 @@ class AriaApp(App):
         self.passer_ecriture.set()
         self.moteur.parole.taire()
         self.envoyer("écoute", afficher=False)
+
+    def action_verification(self) -> None:
+        """F6 : active ou désactive la vérification des phrases dictées."""
+        if self.verification or self.moteur.ecoute.en_cours or self.ecoute_demandee:
+            self.activite("[yellow]⟳ Finis d'abord la phrase en cours, puis F6.[/]")
+            return
+        self.envoyer("vérification", afficher=False)
 
     def action_effacer(self) -> None:
         self.effacer()

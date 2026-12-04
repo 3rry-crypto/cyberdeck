@@ -32,7 +32,7 @@ python3 aria_tui.py
 ```
 
 Discussion à gauche, état du deck en direct et programmes cliquables à droite.
-Raccourcis : F1 aide, F2 état, F3 journal, F5 parler au micro, Ctrl+L effacer, Ctrl+Q mettre en veille,
+Raccourcis : F1 aide, F2 état, F3 journal, F5 parler au micro, F6 vérification on/off, Ctrl+L effacer, Ctrl+Q mettre en veille,
 Échap pour afficher d'un coup la phrase qu'ARIA est en train d'écrire (et la faire taire).
 `python3 aria_tui.py --rapide` désactive l'effet machine à écrire.
 `aria.py` reste disponible comme interface de secours (mêmes commandes, même mémoire).
@@ -75,7 +75,9 @@ Ensuite, rien ne change : `python3 aria_tui.py` utilise `.venv/` tout seul.
   `"mode_ecoute": "silence"` s'arrête tout seul quand tu te tais.
 - **Tu vérifies avant d'envoyer** : ce qu'elle a compris s'écrit dans la zone de saisie (bordure
   verte). Corrige si besoin, puis Entrée ; Échap annule. Dans le terminal classique, la phrase
-  est pré-remplie sur la ligne. Pour envoyer directement : `"verifier_avant_envoi": false`.
+  est pré-remplie sur la ligne. Pour l'activer ou la couper : **F6**, ou la commande
+  `vérification on` / `vérification off` (le choix est gardé au prochain démarrage ;
+  `"verifier_avant_envoi"` dans config.json ne sert plus que de réglage par défaut).
 
 Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix_piper`,
 `vitesse_parole` (1.2 = plus lent), `mode_ecoute` (`touche` ou `silence`), `facteur_seuil`, `modele_whisper` (`base` = plus rapide, `small` =
@@ -162,6 +164,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.9.5** : F6 ou « vérification on / off » pour activer ou couper la relecture de la phrase dictée.
 - **v0.9.4** : correction de l'écoute dans l'interface sous Python 3.14 (« bad value(s) in fds_to_keep »).
 - **v0.9.3** : vérifier (et corriger) la phrase dictée avant de l'envoyer.
 - **v0.9.2** : Whisper plus précis (compare 5 transcriptions, phrase de contexte avec le nom
