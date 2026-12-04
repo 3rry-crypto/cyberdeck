@@ -73,6 +73,9 @@ Ensuite, rien ne change : `python3 aria_tui.py` utilise `.venv/` tout seul.
   Entrée) quand tu as fini ; ta phrase est traitée comme si tu l'avais tapée. Ce mode
   (`"mode_ecoute": "touche"`) marche même avec la télé allumée. Dans une pièce calme,
   `"mode_ecoute": "silence"` s'arrête tout seul quand tu te tais.
+- **Tu vérifies avant d'envoyer** : ce qu'elle a compris s'écrit dans la zone de saisie (bordure
+  verte). Corrige si besoin, puis Entrée ; Échap annule. Dans le terminal classique, la phrase
+  est pré-remplie sur la ligne. Pour envoyer directement : `"verifier_avant_envoi": false`.
 
 Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix_piper`,
 `vitesse_parole` (1.2 = plus lent), `mode_ecoute` (`touche` ou `silence`), `facteur_seuil`, `modele_whisper` (`base` = plus rapide, `small` =
@@ -159,6 +162,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.9.3** : vérifier (et corriger) la phrase dictée avant de l'envoyer.
 - **v0.9.2** : Whisper plus précis (compare 5 transcriptions, phrase de contexte avec le nom
   d'ARIA, ton prénom et ses commandes) ; `test_ecoute.py`.
 - **v0.9.1** : écoute « touche » (F5 / F5) insensible à la télé, détection d'un micro saturé,

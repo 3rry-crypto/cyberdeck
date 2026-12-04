@@ -167,6 +167,12 @@ class AriaTUI(aria.Aria):
     def cmd_effacer(self, _phrase: str) -> None:
         aria.console.clear()
 
+    def verifier_transcription(self, texte: str) -> str:
+        """Le texte compris est placé dans la zone de saisie : on le corrige, puis Entrée."""
+        self.app.depuis_moteur(self.app.preremplir, texte)
+        return aria.console.input("✎ Voilà ce que j'ai compris, dans la zone de saisie : "
+                                  "corrige si besoin, puis Entrée (Échap pour annuler).").strip()
+
 
 # --------------------------------------------------------------------------
 # L'application
@@ -192,6 +198,7 @@ class AriaApp(App):
     #saisie { border: tall #1e6f86; background: #0b1420; }
     #saisie:focus { border: tall #3ee6ff; }
     #saisie.attente { border: tall #ffcb6b; }
+    #saisie.dictee { border: tall #7fe07f; }
 
     #cote { width: 44; }
     #etat {
@@ -241,6 +248,7 @@ class AriaApp(App):
         self.file: queue.Queue = queue.Queue()
         self.passer_ecriture = threading.Event()  # Échap : finir la phrase d'un coup
         self.ecoute_demandee = False  # F5 appuyé, l'écoute n'a pas encore commencé
+        self.verification = False     # une phrase dictée attend d'être relue dans la saisie
         self.fil_principal = threading.get_ident()
         aria.console = ConsoleTUI(self)       # aria.py écrit désormais dans l'interface
         self.moteur = AriaTUI(self)
@@ -380,6 +388,14 @@ class AriaApp(App):
     def saisie_envoyee(self, event: Input.Submitted) -> None:
         texte = event.value.strip()
         event.input.value = ""
+        if self.verification:          # phrase dictée, relue et corrigée
+            self.verification = False
+            event.input.remove_class("dictee")
+            if texte:
+                self.ecrire(Text(""))
+                self.ecrire(Text.assemble(("TOI 🎙 › ", "bold yellow"), texte))
+            self.file.put((TEXTE, texte))
+            return
         if texte:
             self.envoyer(texte)
         elif event.input.has_class("attente"):
@@ -400,9 +416,25 @@ class AriaApp(App):
         self.envoyer(texte)
 
     def action_passer(self) -> None:
-        """Échap : finir la phrase à l'écran d'un coup, et faire taire la voix."""
+        """Échap : finir la phrase à l'écran d'un coup, et faire taire la voix.
+        Pendant la vérification d'une phrase dictée : l'annuler."""
         self.passer_ecriture.set()
         self.moteur.parole.taire()
+        if self.verification:
+            self.verification = False
+            saisie = self.query_one("#saisie", Input)
+            saisie.value = ""
+            saisie.remove_class("dictee")
+            self.file.put((TEXTE, ""))
+
+    def preremplir(self, texte: str) -> None:
+        """Place la phrase dictée dans la zone de saisie, prête à être corrigée."""
+        self.verification = True
+        saisie = self.query_one("#saisie", Input)
+        saisie.value = texte
+        saisie.cursor_position = len(texte)
+        saisie.add_class("dictee")
+        saisie.focus()
 
     def action_ecouter(self) -> None:
         """F5 : commence à écouter… et, en mode « touche », un 2e appui termine."""

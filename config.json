@@ -28,6 +28,7 @@
     "precision_whisper": 5,
     "enregistreur": "arecord",
     "mode_ecoute": "touche",
+    "verifier_avant_envoi": true,
     "facteur_seuil": 3.0,
     "silence_fin": 1.2,
     "attente_parole": 6,

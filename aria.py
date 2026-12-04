@@ -818,13 +818,37 @@ class Aria:
         if not texte:
             self.voix.parler("Je n'ai pas bien compris. Tu peux répéter ?")
             return
-        console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
-        console.print(texte, markup=False, highlight=False)
+        if self.config.get("voix", {}).get("verifier_avant_envoi", True):
+            texte = self.verifier_transcription(texte)
+            if not texte:
+                self.voix.parler("Message annulé.", style="dim")
+                return
+        else:
+            console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
+            console.print(texte, markup=False, highlight=False)
         phrase = normaliser(texte)
         if not phrase or phrase in ("ecoute", "ecoute moi"):
             return
         self.derniere_entree = texte
         self.repondre(phrase, texte)
+
+    def verifier_transcription(self, texte: str) -> str:
+        """Mode « vérifier avant d'envoyer » : le texte compris est déjà écrit sur la ligne,
+        on peut le corriger (flèches, effacer…) puis Entrée. Tout effacer + Entrée = annuler."""
+        try:
+            import readline  # permet de pré-remplir la ligne de saisie
+            readline.set_startup_hook(lambda: readline.insert_text(texte))
+        except ImportError:
+            readline = None
+        try:
+            console.print("[dim]✎ Voilà ce que j'ai compris : corrige si besoin, puis Entrée "
+                          "(tout effacer pour annuler).[/]")
+            return console.input("[bold yellow]TOI 🎙 ›[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return ""
+        finally:
+            if readline:
+                readline.set_startup_hook(None)
 
     def enregistrer_jusqua_touche(self) -> bytes | None:
         """Mode « touche » : on enregistre dans un fil séparé pendant qu'on attend Entrée
