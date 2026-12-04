@@ -256,9 +256,12 @@ class Ecoute:
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         son = bytearray()
         try:
-            # Les 0,3 premières secondes servent à mesurer le bruit de fond de la pièce.
-            fond = [volume(p.stdout.read(BLOC * 2)) for _ in range(3)]
-            seuil = max(400.0, 3 * (sum(fond) / len(fond)))
+            # Bruit de fond de la pièce = le moment le PLUS CALME entendu jusqu'ici.
+            # (Une moyenne serait faussée si tu commences à parler tout de suite après F5 :
+            # ta voix compterait comme du « bruit » et le seuil deviendrait trop haut.)
+            premiers = [p.stdout.read(BLOC * 2) for _ in range(3)]
+            plancher = min(volume(b) for b in premiers)
+            son += b"".join(premiers)
             debut = time.time()
             parle = False
             dernier_son = time.time()
@@ -268,7 +271,10 @@ class Ecoute:
                     break  # micro débranché, enregistreur arrêté…
                 son += bloc
                 maintenant = time.time()
-                if volume(bloc) > seuil:
+                v = volume(bloc)
+                plancher = min(plancher, v) if v > 0 else plancher
+                seuil = max(400.0, 3 * plancher)
+                if v > seuil:
                     parle = True
                     dernier_son = maintenant
                 if not parle and maintenant - debut > self.attente_max:

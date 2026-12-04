@@ -40,7 +40,7 @@ try:
     if not fond:
         erreur = p.stderr.read().decode(errors="replace").strip()
         sys.exit(f"✘ Aucun son reçu du micro.\n  Message de {enregistreur} : {erreur or '(aucun)'}")
-    bruit = sum(fond) / len(fond)
+    bruit = min(fond)  # le moment le plus calme (comme ARIA)
     seuil = max(400.0, 3 * bruit)
     print(f"Bruit de fond : {bruit:.0f}   →   seuil de détection : {seuil:.0f}\n")
     maxi = 0.0
