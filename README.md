@@ -113,6 +113,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.8.2** : une seule ARIA à la fois (deux ARIA s'effaçaient le journal l'une de l'autre).
 - **v0.8.1** : le journal s'écrit pendant la discussion, plus seulement en quittant.
 - **v0.8** : mémoire intelligente (souvenirs choisis selon la question, embeddings ou
   mots-clés), commandes `retiens que …` et `souvenirs <sujet>`, journal jusqu'à 500 entrées.

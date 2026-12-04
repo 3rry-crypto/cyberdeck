@@ -399,6 +399,8 @@ class AriaApp(App):
 
 
 def main() -> None:
+    if not aria_core.verrouiller_instance():   # avant d'ouvrir l'interface
+        raise SystemExit(aria_core.MESSAGE_DEJA_LANCEE)
     AriaApp().run()
 
 

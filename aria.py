@@ -39,7 +39,8 @@ from rich.text import Text
 from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        charger_journal, charger_memoire, contient, date_lisible,
                        detecter_alertes, duree_lisible, lire_capteurs, normaliser,
-                       salutation, sauver_journal, sauver_memoire)
+                       salutation, sauver_journal, sauver_memoire,
+                       verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
 
 # --------------------------------------------------------------------------
@@ -721,6 +722,8 @@ class Aria:
 
 
 def main() -> None:
+    if not verrouiller_instance():
+        raise SystemExit(MESSAGE_DEJA_LANCEE)
     aria = Aria()
     try:
         aria.demarrer()

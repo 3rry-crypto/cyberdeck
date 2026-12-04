@@ -13,7 +13,9 @@ Une future interface (Qt, voix…) n'aura qu'à faire de même.
 Dépendance : psutil  (sudo apt install python3-psutil)
 """
 
+import fcntl
 import json
+import os
 import socket
 import time
 import unicodedata
@@ -36,7 +38,34 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
+
+
+_verrou = None  # fichier gardé ouvert tant qu'ARIA tourne
+
+
+def verrouiller_instance() -> bool:
+    """Empêche de lancer deux ARIA en même temps.
+    Deux ARIA ont chacune leur copie du journal : celle qui enregistre en dernier
+    effacerait les souvenirs écrits par l'autre. Renvoie False si une ARIA tourne déjà.
+    Le verrou disparaît tout seul quand ARIA s'arrête, même après un plantage."""
+    global _verrou
+    DOSSIER_MEMOIRE.mkdir(parents=True, exist_ok=True)
+    _verrou = open(DOSSIER_MEMOIRE / "aria.lock", "a+")
+    try:
+        fcntl.flock(_verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    _verrou.seek(0)
+    _verrou.truncate()
+    _verrou.write(str(os.getpid()))
+    _verrou.flush()
+    return True
+
+
+MESSAGE_DEJA_LANCEE = ("ARIA est déjà en marche dans une autre fenêtre.\n"
+                       "Une seule ARIA à la fois, sinon elles effaceraient le journal l'une de l'autre.\n"
+                       "Pour voir laquelle tourne :  pgrep -af aria")
 
 
 def charger_config() -> dict:
