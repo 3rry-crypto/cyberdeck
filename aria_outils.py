@@ -17,9 +17,11 @@ et aria.py se charge de demander la confirmation puis d'appeler executer().
 """
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from typing import Callable
 from pathlib import Path
 
 DOSSIER_DECK = Path(__file__).resolve().parent
@@ -33,6 +35,7 @@ class Action:
     critique: bool = False         # éteindre / redémarrer : confirmation obligatoire, toujours
     manque: str | None = None      # outil système absent : comment l'installer
     detache: bool = False          # programme qui reste ouvert (gestionnaire de fichiers)
+    fonction: Callable[[], str | None] | None = None   # à la place de la commande (luminosité KDE)
 
 
 # ---------------------------------------------------------------- petits outils
@@ -135,15 +138,100 @@ def _luminosite(phrase: str, pas: int) -> Action | None:
         pas, n = n, None
     if n is not None:
         n = max(n, 5)  # jamais 0 : l'écran deviendrait noir
-        reglage, texte = f"{n}%", f"mettre la luminosité à {n} %"
+        cible, ecart, texte = n, None, f"mettre la luminosité à {n} %"
     elif s is not None:
-        reglage = f"+{pas}%" if s == "plus" else f"{pas}%-"
+        cible, ecart = None, (pas if s == "plus" else -pas)
         texte = f"{'augmenter' if s == 'plus' else 'baisser'} la luminosité de {pas} %"
     else:
         return None
-    if not shutil.which("brightnessctl"):
+    if not shutil.which("busctl") and not shutil.which("brightnessctl"):
         return Action("luminosite", texte, None, manque="sudo apt install brightnessctl")
-    return Action("luminosite", texte, ["brightnessctl", "-q", "set", reglage])
+    return Action("luminosite", texte, ["luminosite", str(cible if cible is not None else ecart)],
+                  fonction=lambda: regler_luminosite(cible, ecart))
+
+
+# Trois façons de régler l'écran, essayées dans l'ordre :
+#  1. KDE Plasma 6 (service « ScreenBrightness ») : aucun droit spécial, affiche le curseur de KDE ;
+#  2. l'ancien service de KDE (Plasma 5 et premières versions de Plasma 6) ;
+#  3. brightnessctl : il faut être dans le groupe « video ».
+# On parle à KDE par D-Bus (le « bus de messages » du bureau) avec busctl, fourni par systemd.
+
+def _busctl(*args: str) -> str | None:
+    """Envoie un message à KDE. Renvoie la réponse (« i 255 »…), ou None en cas d'échec."""
+    if not shutil.which("busctl"):
+        return None
+    try:
+        r = subprocess.run(["busctl", "--user", *args], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _entier(reponse: str | None) -> int | None:
+    """« i 255 » -> 255"""
+    if reponse:
+        morceaux = reponse.split()
+        if len(morceaux) >= 2 and morceaux[1].lstrip("-").isdigit():
+            return int(morceaux[1])
+    return None
+
+
+def _calculer(actuel: int, maxi: int, cible: int | None, ecart: int | None) -> int:
+    pourcent = cible if cible is not None else round(actuel * 100 / maxi) + ecart
+    pourcent = min(100, max(5, pourcent))  # jamais 0 : l'écran deviendrait noir
+    return max(1, round(maxi * pourcent / 100))
+
+
+def _luminosite_kde6(cible, ecart) -> bool:
+    service = "org.kde.ScreenBrightness"
+    ecrans = re.findall(r'"([^"]+)"', _busctl("get-property", service, "/org/kde/ScreenBrightness",
+                                              service, "DisplaysDBusNames") or "")
+    reussi = False
+    for ecran in ecrans:
+        chemin, interface = f"/org/kde/ScreenBrightness/{ecran}", f"{service}.Display"
+        maxi = _entier(_busctl("get-property", service, chemin, interface, "MaxBrightness"))
+        actuel = _entier(_busctl("get-property", service, chemin, interface, "Brightness"))
+        if not maxi or actuel is None:
+            continue
+        valeur = _calculer(actuel, maxi, cible, ecart)
+        if _busctl("call", service, chemin, interface, "SetBrightness", "iu", str(valeur), "0") is not None:
+            reussi = True
+    return reussi
+
+
+def _luminosite_kde5(cible, ecart) -> bool:
+    service = "org.kde.Solid.PowerManagement"
+    chemin = "/org/kde/Solid/PowerManagement/Actions/BrightnessControl"
+    interface = "org.kde.Solid.PowerManagement.Actions.BrightnessControl"
+    maxi = _entier(_busctl("call", service, chemin, interface, "brightnessMax"))
+    actuel = _entier(_busctl("call", service, chemin, interface, "brightness"))
+    if not maxi or actuel is None:
+        return False
+    valeur = _calculer(actuel, maxi, cible, ecart)
+    return _busctl("call", service, chemin, interface, "setBrightness", "i", str(valeur)) is not None
+
+
+def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
+    """cible : pourcentage voulu (40), ou ecart : +10 / -10. None si c'est fait, sinon l'erreur."""
+    if _luminosite_kde6(cible, ecart) or _luminosite_kde5(cible, ecart):
+        return None
+    if not shutil.which("brightnessctl"):
+        return "KDE ne répond pas, et brightnessctl n'est pas installé (sudo apt install brightnessctl)"
+    reglage = f"{cible}%" if cible is not None else (f"+{ecart}%" if ecart > 0 else f"{-ecart}%-")
+    try:
+        r = subprocess.run(["brightnessctl", "-q", "set", reglage], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    if r.returncode == 0:
+        return None
+    message = (r.stderr or r.stdout).strip()
+    if "permission" in message.lower():
+        return ("KDE ne répond pas et je n'ai pas le droit de régler l'écran. Une seule fois, dans un "
+                "terminal : sudo usermod -aG video $USER  puis déconnecte-toi et reconnecte-toi")
+    lignes = message.splitlines()
+    return lignes[-1] if lignes else f"code de sortie {r.returncode}"
 
 
 # ---------------------------------------------------------------- les dossiers
@@ -263,6 +351,8 @@ class Outils:
         """Lance la commande. None si tout va bien, sinon le message d'erreur."""
         if action.commande is None:
             return action.manque or "outil indisponible"
+        if action.fonction is not None:
+            return action.fonction()
         try:
             if action.detache:
                 subprocess.Popen(action.commande, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -273,12 +363,7 @@ class Outils:
         except (OSError, subprocess.SubprocessError) as e:
             return str(e)
         if r.returncode != 0:
-            message = (r.stderr or r.stdout).strip()
-            if action.outil == "luminosite" and "permission" in message.lower():
-                return ("je n'ai pas le droit de régler l'écran. Une seule fois, dans un terminal : "
-                        "sudo usermod -aG video $USER  puis déconnecte-toi et reconnecte-toi "
-                        "(ou redémarre le deck)")
-            lignes = message.splitlines()
+            lignes = (r.stderr or r.stdout).strip().splitlines()
             return lignes[-1] if lignes else f"code de sortie {r.returncode}"
         return None
 

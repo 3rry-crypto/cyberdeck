@@ -104,7 +104,7 @@ ARIA comprend quelques demandes précises, au clavier ou au micro :
 | Tu dis… | Elle fait… |
 |---|---|
 | « baisse le son », « monte le son de 20 », « volume 40 », « coupe le son », « remets le son » | règle le son (`wpctl`, sinon `pactl` ou `amixer`) |
-| « luminosité 50 », « baisse la luminosité », « luminosité au minimum » | règle l'écran (`brightnessctl`) |
+| « luminosité 50 », « baisse la luminosité », « luminosité au minimum » | règle l'écran (par KDE, sinon `brightnessctl`) |
 | « ouvre mes documents » (téléchargements, images, musique, vidéos, bureau, dossier du deck) | ouvre le dossier |
 | « verrouille l'écran », « éteins l'écran » | verrouille la session, éteint l'écran |
 | « mets l'ordinateur en veille », « redémarre le PC », « éteins l'ordinateur » | veille, redémarrage, arrêt |
@@ -118,8 +118,9 @@ Ce n'est pas le modèle de langage qui décide : la reconnaissance se fait par d
 simples dans `aria_outils.py` (un petit modèle pourrait mal comprendre ou inventer).
 Une question (« comment baisser le son ? ») ne déclenche rien.
 
-Pour la luminosité, il faut `brightnessctl` : `sudo apt install brightnessctl`, puis, une seule
-fois, `sudo usermod -aG video $USER` (droit de régler l'écran) et se déconnecter / reconnecter.
+La luminosité passe par KDE (aucun droit spécial, le curseur de KDE s'affiche). Hors de KDE,
+il faut `brightnessctl` (`sudo apt install brightnessctl`), puis, une seule fois,
+`sudo usermod -aG video $USER` et se déconnecter / reconnecter.
 
 Réglages dans `config.json`, section `outils` :
 - `actifs` : `false` pour tout désactiver ;
@@ -196,6 +197,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.10.2** : luminosité réglée par KDE (plus besoin du groupe « video »).
 - **v0.10.1** : Whisper connaît les mots des outils (« luminosité » n'est plus compris « humilité »),
   message clair si le réglage de luminosité n'a pas les droits.
 - **v0.10** : les outils (son, luminosité, dossiers, écran, veille, arrêt), toujours avec
