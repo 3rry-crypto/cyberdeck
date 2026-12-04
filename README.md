@@ -76,8 +76,10 @@ le terminal reste ouvert. Au démarrage, ARIA attend jusqu'à 20 s qu'Ollama soi
 ## Mémoire
 
 - `~/.config/cyberdeck/memoire.json` : ton nom, le nombre de démarrages, la date de première activation
-- `~/.config/cyberdeck/journal.json` : le journal d'ARIA. À chaque `quitter`, elle résume la
-  conversation en 1 ou 2 phrases. Tu peux aussi lui dicter un souvenir mot pour mot :
+- `~/.config/cyberdeck/journal.json` : le journal d'ARIA. Elle résume la conversation en 1 ou
+  2 phrases **en cours de route** : tous les 6 échanges avec le modèle (`journal_tous_les`),
+  après 2 minutes sans message dans l'interface Textual (`journal_apres_inactivite`, en
+  secondes), et en quittant. Si le deck s'éteint d'un coup, presque rien n'est perdu. Tu peux aussi lui dicter un souvenir mot pour mot :
   `retiens que mon jeu s'appelle Neon Rift`.
 - `~/.config/cyberdeck/vecteurs.json` : l'index de recherche du journal (recalculé si besoin).
 
@@ -111,6 +113,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.8.1** : le journal s'écrit pendant la discussion, plus seulement en quittant.
 - **v0.8** : mémoire intelligente (souvenirs choisis selon la question, embeddings ou
   mots-clés), commandes `retiens que …` et `souvenirs <sujet>`, journal jusqu'à 500 entrées.
 - **v0.7** : code séparé en `aria_core.py` (cerveau) + interfaces ; réponses du modèle en

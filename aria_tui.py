@@ -312,11 +312,19 @@ class AriaApp(App):
     def boucle_moteur(self) -> None:
         try:
             self.moteur.demarrer()
+            inactivite = self.moteur.config.get("ia_locale", {}).get("journal_apres_inactivite", 120)
+            dernier_message = time.time()
             while self.moteur.actif:
                 genre, contenu = self.file.get()
-                if genre == CAPTEURS:
+                if genre == CAPTEURS:  # arrive toutes les 2 secondes
                     self.moteur.verifier_alertes(contenu)
+                    # Personne n'a rien écrit depuis un moment : ARIA en profite pour
+                    # noter la conversation dans son journal (sans gêner personne).
+                    if (inactivite and self.moteur.cerveau.session
+                            and time.time() - dernier_message >= inactivite):
+                        self.moteur.ecrire_journal()
                     continue
+                dernier_message = time.time()
                 phrase = aria_core.normaliser(contenu)
                 if not phrase:
                     continue

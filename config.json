@@ -13,6 +13,8 @@
     "souvenirs_recents": 2,
     "seuil_pertinence": 0.55,
     "afficher_souvenirs": true,
+    "journal_tous_les": 6,
+    "journal_apres_inactivite": 120,
     "attente_demarrage": 20
   },
   "personnalite": {

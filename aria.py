@@ -211,6 +211,8 @@ class Aria:
         self.cerveau_pret = False
         self.journal = charger_journal()
         self.memoire_longue = MemoireLongue(self.cerveau, self.config.get("ia_locale", {}))
+        # Journal en cours de route : un résumé tous les N échanges avec le modèle
+        self.journal_tous_les = self.config.get("ia_locale", {}).get("journal_tous_les", 6)
         self.derniere_entree = ""  # phrase d'origine (avec majuscules et accents)
 
         # Intentions "dynamiques" : réponses calculées à partir du système.
@@ -386,6 +388,7 @@ class Aria:
             return
 
         flux = None
+        reussi = False
         try:
             # L'indicateur « analyse… » reste affiché jusqu'au PREMIER morceau de réponse
             # (c'est là que le modèle met le plus de temps), puis ARIA parle au fil de l'eau.
@@ -406,6 +409,7 @@ class Aria:
                 dates = ", ".join(date_lisible(e["date"])[:5] for e in choisis)
                 self.voix.parler(f"📖 souvenirs relus : {dates}", style="dim", brut=True)
             self.voix.parler_flux(chain([premier], flux))
+            reussi = True
         except KeyboardInterrupt:
             self.voix.parler("Réflexion annulée.", style="dim")
         except CerveauIndisponible as e:
@@ -414,6 +418,10 @@ class Aria:
         finally:
             if flux is not None:
                 flux.close()  # coupe la connexion à Ollama si la réponse a été interrompue
+        # Assez d'échanges depuis le dernier résumé : ARIA écrit dans son journal sans attendre
+        # la fin de la session (si le deck s'éteint d'un coup, rien n'est perdu).
+        if reussi and self.journal_tous_les and len(self.cerveau.session) >= self.journal_tous_les:
+            self.ecrire_journal()
 
     def verifier_alertes(self, capteurs: dict) -> None:
         """Signale chaque problème une seule fois (tant qu'il persiste)."""
@@ -681,7 +689,10 @@ class Aria:
             self.voix.parler("D'accord, je garde mes souvenirs.")
 
     def ecrire_journal(self) -> None:
-        """En fin de session : résumer la conversation et l'ajouter au journal."""
+        """Résume les échanges pas encore notés et les ajoute au journal.
+        Appelé en quittant, tous les N échanges, et (interface Textual) après un moment
+        d'inactivité. Chaque appel crée une nouvelle entrée : le journal se remplit
+        au fil de la discussion, par petits morceaux faciles à retrouver."""
         if not (self.cerveau_pret and self.cerveau.session):
             return
         try:
