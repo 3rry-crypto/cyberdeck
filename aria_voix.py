@@ -197,7 +197,6 @@ HALLUCINATIONS = ("sous-titres", "sous-titrage", "amara.org", "merci d'avoir reg
 
 FREQUENCE = 16000          # Whisper travaille en 16 kHz, mono
 BLOC = FREQUENCE // 10     # on analyse le son par blocs de 0,1 s
-SATURATION = 15000         # bruit de fond au-dessus : le micro est réglé beaucoup trop fort
 
 # Comment demander du son brut 16 bits / 16 kHz / mono à chaque enregistreur :
 #   arecord : ALSA, le plus courant ;
@@ -219,6 +218,12 @@ def volume(bloc: bytes) -> float:
     if not echantillons:
         return 0.0
     return (sum(e * e for e in echantillons) / len(echantillons)) ** 0.5
+
+
+def ecretes(bloc: bytes) -> int:
+    """Nombre d'échantillons « écrêtés » : collés au maximum possible (±32767).
+    C'est la vraie signature d'un micro qui sature : le son est coupé net."""
+    return sum(1 for e in array("h", bloc) if e >= 32000 or e <= -32000)
 
 
 def contexte_ecoute(nom_ia: str, utilisateur: str, programmes: list[str]) -> str:
@@ -302,6 +307,8 @@ class Ecoute:
         son = bytearray()
         self.dernier_max = 0.0
         parle = False
+        n_ecretes = n_total = 0
+        self.sature = False
         try:
             premiers = [p.stdout.read(BLOC * 2) for _ in range(3)]
             if not any(premiers):
@@ -328,7 +335,10 @@ class Ecoute:
                 plancher = sorted(fond)[len(fond) // 2]
                 # Un son 16 bits ne dépasse jamais 32767 : au-delà, le seuil serait inatteignable.
                 seuil = min(max(400.0, self.facteur_seuil * plancher), 25000.0)
-                self.sature = plancher > SATURATION
+                n_ecretes += ecretes(bloc)
+                n_total += len(bloc) // 2
+                # Saturé si plus de 2 % du son est écrêté (une voix forte ne suffit pas).
+                self.sature = n_ecretes > 0.02 * n_total
                 self.dernier_max = max(self.dernier_max, v)
                 self.dernier_seuil = seuil
                 if v > seuil:
