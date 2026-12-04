@@ -162,8 +162,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
-- **v0.9.3** : vérifier (et corriger) la phrase dictée avant de l'envoyer.
 - **v0.9.4** : correction de l'écoute dans l'interface sous Python 3.14 (« bad value(s) in fds_to_keep »).
+- **v0.9.3** : vérifier (et corriger) la phrase dictée avant de l'envoyer.
 - **v0.9.2** : Whisper plus précis (compare 5 transcriptions, phrase de contexte avec le nom
   d'ARIA, ton prénom et ses commandes) ; `test_ecoute.py`.
 - **v0.9.1** : écoute « touche » (F5 / F5) insensible à la télé, détection d'un micro saturé,
