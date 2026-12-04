@@ -40,7 +40,7 @@ class Action:
     manque: str | None = None      # outil système absent : comment l'installer
     detache: bool = False          # programme qui reste ouvert (gestionnaire de fichiers)
     fonction: Callable[[], str | None] | None = None   # à la place de la commande (luminosité KDE)
-    reussite: str | None = None    # ce qu'ARIA dit quand c'est fait (sinon « C'est fait. »)
+    reussite: str | Callable[[], str] | None = None   # ce qu'ARIA dit quand c'est fait (sinon « C'est fait. »)
 
 
 # ---------------------------------------------------------------- petits outils
@@ -705,7 +705,90 @@ def faire_capture(cmd: list[str], fichier: Path, delai: int) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- la musique (MPRIS)
+
+# Spotify, Firefox, VLC, Elisa… se pilotent tous de la même façon (MPRIS) : ce sont les
+# mêmes ordres que les touches multimédia du clavier. Avec playerctl si installé, sinon busctl.
+
+MOTS_MUSIQUE = ("musique", "chanson", "morceau", "titre", "piste", "lecture", "video", "zik", "son")
+ORDRES_MPRIS = {"pause": "Pause", "lecture": "Play", "suivant": "Next", "precedent": "Previous"}
+
+
+def _musique(phrase: str) -> Action | None:
+    musique = _a(phrase, *MOTS_MUSIQUE)
+    if phrase in ("pause", "mets pause", "met pause", "mets en pause", "met en pause", "stop musique") or (
+            musique and _a(phrase, "pause", "arrete", "stoppe", "stop", "coupe")):
+        ordre, texte = "pause", "mettre la musique en pause"
+    elif phrase in ("lecture", "play", "reprends", "reprend", "reprise") or (
+            musique and _a(phrase, "reprends", "reprend", "remets", "relance", "joue", "lecture", "play")):
+        ordre, texte = "lecture", "reprendre la musique"
+    elif phrase in ("suivant", "suivante", "next", "passe", "zappe") or (
+            musique and _a(phrase, "suivant", "suivante", "passe", "zappe", "next", "change")):
+        ordre, texte = "suivant", "passer au morceau suivant"
+    elif phrase in ("precedent", "precedente", "previous") or (
+            musique and _a(phrase, "precedent", "precedente", "previous", "reviens", "retour")):
+        ordre, texte = "precedent", "revenir au morceau précédent"
+    elif _a(phrase, "quelle chanson", "quel morceau", "quel titre", "quelle musique", "c est quoi cette chanson",
+            "c est quoi ce morceau", "c est quoi cette musique", "qu est ce qui joue", "qui chante"):
+        return Action("musique", "dire ce qui joue", ["musique", "info"], fonction=lambda: None,
+                      reussite=ce_qui_joue)
+    else:
+        return None
+    if not shutil.which("playerctl") and not shutil.which("busctl"):
+        return Action("musique", texte, None, manque="sudo apt install playerctl")
+    return Action("musique", texte, ["musique", ordre], fonction=lambda: piloter_musique(ordre))
+
+
+def _lecteurs_mpris() -> list[str]:
+    """Les lecteurs ouverts (busctl), celui qui joue en premier."""
+    liste = _busctl("list", "--no-pager") or ""
+    lecteurs = re.findall(r"^(org\.mpris\.MediaPlayer2\.\S+)", liste, flags=re.MULTILINE)
+    en_lecture = [l for l in lecteurs if '"Playing"' in (_busctl(
+        "get-property", l, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player",
+        "PlaybackStatus") or "")]
+    return en_lecture + [l for l in lecteurs if l not in en_lecture]
+
+
+def piloter_musique(ordre: str) -> str | None:
+    if shutil.which("playerctl"):
+        commande = {"pause": "pause", "lecture": "play", "suivant": "next", "precedent": "previous"}[ordre]
+        try:
+            r = subprocess.run(["playerctl", commande], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)
+        if r.returncode == 0:
+            return None
+        if "no players" in (r.stderr + r.stdout).lower():
+            return "aucun lecteur de musique n'est ouvert"
+        return (r.stderr or r.stdout).strip() or "playerctl a échoué"
+    lecteurs = _lecteurs_mpris()
+    if not lecteurs:
+        return "aucun lecteur de musique n'est ouvert"
+    if _busctl("call", lecteurs[0], "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player",
+               ORDRES_MPRIS[ordre]) is None:
+        return _erreur_busctl or "le lecteur n'a pas répondu"
+    return None
+
+
+def ce_qui_joue() -> str:
+    if not shutil.which("playerctl"):
+        return "Pour savoir ce qui joue, il me faut playerctl : sudo apt install playerctl."
+    try:
+        r = subprocess.run(["playerctl", "metadata", "--format", "{{artist}}|{{title}}|{{status}}"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return "Je n'arrive pas à interroger le lecteur."
+    if r.returncode != 0 or not r.stdout.strip():
+        return "Aucun lecteur de musique n'est ouvert."
+    artiste, titre, etat = (r.stdout.strip().split("|") + ["", "", ""])[:3]
+    quoi = f"« {titre} »" + (f" de {artiste}" if artiste else "") if titre else "un morceau sans titre"
+    return f"{'En ce moment' if etat == 'Playing' else 'En pause'} : {quoi}."
+
+
 # ---------------------------------------------------------------- l'ensemble
+
+SANS_CONFIRMATION_PAR_DEFAUT = {"musique"}   # sans risque : pause, suivant, ce qui joue
 
 class Outils:
     def __init__(self, reglages: dict):
@@ -713,6 +796,9 @@ class Outils:
         self.pas = int(reglages.get("pas", 10))
         # Outils qu'on accepte de lancer sans demander (ex. ["volume"]). Jamais éteindre/redémarrer.
         self.sans_confirmation = set(reglages.get("sans_confirmation", []))
+        # « musique » ne demande pas par défaut (« pause » + « Je le fais ? », ce serait pénible) ;
+        # pour qu'elle demande quand même : "toujours_confirmer": ["musique"].
+        self.toujours_confirmer = set(reglages.get("toujours_confirmer", []))
         self.programmes_config: set[str] = set()   # gérés par la commande « lancer » de config.json
         self._applications: list[Application] | None = None
 
@@ -772,7 +858,7 @@ class Outils:
             return None  # « comment baisser le son ? » : une question, pas un ordre
         for lire in (lambda p: _alimentation(p), lambda p: _ecran(p),
                      lambda p: _volume(p, self.pas), lambda p: _luminosite(p, self.pas),
-                     _wifi, _bluetooth, _capture,
+                     _wifi, _bluetooth, _capture, _musique,
                      lambda p: _dossier(p), lambda p: self._fermer(p), lambda p: self._application(p)):
             action = lire(phrase)
             if action:
@@ -780,7 +866,11 @@ class Outils:
         return None
 
     def faut_confirmer(self, action: Action) -> bool:
-        return action.critique or action.outil not in self.sans_confirmation
+        if action.critique:
+            return True
+        if action.outil in SANS_CONFIRMATION_PAR_DEFAUT:
+            return action.outil in self.toujours_confirmer
+        return action.outil not in self.sans_confirmation
 
     @staticmethod
     def executer(action: Action) -> str | None:

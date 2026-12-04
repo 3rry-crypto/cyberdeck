@@ -66,6 +66,17 @@ def prononciation_devinee(nom: str) -> str:
     return nom
 
 
+def prononciation_utilisateur(memoire: dict) -> str:
+    """Comment la voix doit dire le nom de l'utilisateur (« j3rry » -> « Jéri »)."""
+    nom = memoire.get("utilisateur") or "opérateur"
+    choisie = memoire.get("prononciation")
+    if choisie and choisie.lower().endswith("y"):
+        # « Jerry », « Tony »… : lus comme de l'anglais, avec un r que la voix française
+        # ne sait pas dire (elle bafouille « Djé »). On les réécrit : Jerry -> Jéri.
+        choisie = franciser(choisie)
+    return choisie or prononciation_devinee(nom)
+
+
 def texte_a_dire(texte: str) -> str:
     """Enlève ce qui ne se prononce pas (émojis, symboles) et écrit en toutes lettres
     ce que Piper lirait mal (« 85 % » -> « 85 pour cent »)."""

@@ -8,6 +8,8 @@
 | `aria_memoire.py` | La mémoire intelligente : choisit les souvenirs utiles à chaque question |
 | `aria_voix.py` | La voix : parler (Piper) et écouter (faster-whisper) |
 | `aria_outils.py` | Les outils : son, luminosité, dossiers, écran… toujours avec confirmation |
+| `aria_rappels.py` | Les rappels et minuteurs (confiés à systemd) |
+| `aria_rappel.py` | Lancé par systemd à l'heure d'un rappel : notification + voix |
 | `installer_voix.sh` | Installe la voix (une seule fois) |
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
@@ -111,6 +113,7 @@ ARIA comprend quelques demandes précises, au clavier ou au micro :
 | « coupe le wifi », « active le wifi », « mets le mode avion », « désactive le mode avion » | Wi-Fi (`nmcli`) |
 | « coupe le bluetooth », « active le bluetooth » | Bluetooth (`bluetoothctl`) |
 | « fais une capture d'écran », « capture de la fenêtre dans 5 secondes » | capture (Spectacle), rangée dans Images › Captures d'écran |
+| « pause », « musique suivante », « morceau précédent », « reprends la musique », « quelle chanson ? » | pilote le lecteur ouvert (Spotify, Firefox, VLC, Elisa… ; `playerctl` conseillé) — **sans confirmation** |
 | « verrouille l'écran », « éteins l'écran » | verrouille la session, éteint l'écran |
 | « mets l'ordinateur en veille », « redémarre le PC », « éteins l'ordinateur » | veille, redémarrage, arrêt |
 
@@ -133,7 +136,19 @@ Réglages dans `config.json`, section `outils` :
 - `sans_confirmation` : outils à lancer sans demander, par exemple `["volume", "luminosite"]`
   (possibles : `volume`, `luminosite`, `dossier`, `application`, `fermer`, `wifi`, `bluetooth`,
   `capture`, `verrouiller`, `ecran`, `veille`).
+- `toujours_confirmer` : la musique ne demande pas par défaut ; `["musique"]` pour qu'elle demande.
   Éteindre et redémarrer demandent **toujours** confirmation.
+
+## Rappels et minuteurs
+
+- `rappelle-moi dans 10 minutes de sortir le linge`
+- `rappelle-moi à 18h30 d'appeler maman`, `préviens-moi à 7 h de me lever` (demain si l'heure est passée)
+- `fais-moi penser dans un quart d'heure à prendre mes médicaments`
+- `minuteur 5 minutes`, `mets un minuteur de 3 minutes pour les pâtes`
+- `mes rappels` pour la liste, `annule mes rappels` pour en annuler
+
+Le rappel est confié à **systemd** : il arrive **même si ARIA est fermée** (une notification qui reste
+à l'écran, et la voix d'ARIA). Un redémarrage de l'ordinateur efface les rappels en attente.
 
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
@@ -216,6 +231,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.14** : la musique (pause, suivante, quelle chanson ?), les rappels et minuteurs (systemd).
 - **v0.13.1** : bouton « Mes applications » (F4) dans l'encart PROGRAMMES.
 - **v0.13** : fermer une application, Wi-Fi et mode avion, Bluetooth, capture d'écran.
 - **v0.12** : lancer les applications installées (fiches .desktop du menu KDE), avec confirmation ;
@@ -249,6 +265,6 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Prochaines étapes
 
-- Outils : en ajouter d'autres (musique : pause / suivante, minuteur…)
+- Outils : en ajouter d'autres (météo hors ligne ? agenda ?)
 - Niveau 4 : accès internet surveillé (lecture seule, validation des sites, journal)
 - Interface graphique native : PySide6/Qt (natif KDE), en réutilisant la classe `Aria`

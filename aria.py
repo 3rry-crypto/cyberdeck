@@ -44,8 +44,9 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
 from aria_outils import Outils, est_oui
-from aria_voix import (DecoupeurPhrases, Ecoute, Parole, contexte_ecoute, franciser,
-                       prononciation_devinee)
+from aria_voix import (DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
+                       prononciation_utilisateur)
+import aria_rappels
 from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
@@ -274,6 +275,10 @@ class Aria:
             (["aide", "help", "commandes", "perdu"], self.cmd_aide),
             (["visite", "visite guidee"], self.cmd_visite),
             (["lancer", "lance", "ouvre", "demarre"], self.cmd_lancer),
+            (["mes rappels", "mes minuteurs", "liste des rappels", "quels rappels", "les rappels",
+              "annule le rappel", "annule les rappels", "annule mes rappels", "annule le minuteur",
+              "annule les minuteurs", "supprime le rappel", "supprime les rappels", "efface les rappels",
+              "annule mon rappel", "arrete le minuteur"], self.cmd_rappels),
             (["mes applications", "applications installees", "liste des applications",
               "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
              self.cmd_applications),
@@ -425,7 +430,10 @@ class Aria:
         nom_ia = normaliser(self.config["nom_ia"])
         if sans_nom.startswith(nom_ia + " "):          # « ARIA, lance htop » -> « lance htop »
             sans_nom = sans_nom[len(nom_ia) + 1:]
-        # 0. Une action sur le deck (son, luminosité, dossiers, écran…) : toujours confirmée.
+        # 0. Un rappel ou un minuteur (« rappelle-moi dans 10 minutes de… »)
+        if self.rappel(sans_nom, original or phrase):
+            return
+        # 0 bis. Une action sur le deck (son, luminosité, dossiers, écran…) : confirmée.
         action = self.outils.comprendre(sans_nom)
         if action:
             self.faire(action)
@@ -537,6 +545,9 @@ class Aria:
         t.add_row("lance firefox, lance claude…", "Lancer une application installée")
         t.add_row("mes applications", "La liste des applications que je peux lancer")
         t.add_row("ferme firefox", "Fermer une application ouverte")
+        t.add_row("pause, suivante, quelle chanson ?", "La musique (Spotify, Firefox, VLC…)")
+        t.add_row("rappelle-moi dans 10 min de…", "Un rappel (aussi « à 18h30 », « minuteur 5 minutes »)")
+        t.add_row("mes rappels, annule mes rappels", "Voir ou annuler les rappels")
         t.add_row("coupe / active le wifi, mode avion", "Le Wi-Fi (nmcli)")
         t.add_row("coupe / active le bluetooth", "Le Bluetooth")
         t.add_row("fais une capture d'écran", "Capture (de la fenêtre, dans 5 secondes…)")
@@ -580,6 +591,76 @@ class Aria:
                       "[green]✔[/]" if dispo else "[red]✘ absent[/]")
         console.print(t)
         self.voix.parler("Tape « lancer » suivi du nom ou du numéro.")
+
+    # ---------------- rappels et minuteurs ----------------
+
+    def rappel(self, phrase: str, original: str) -> bool:
+        """Programme un rappel si la phrase en demande un, avec une heure. Vrai si c'était le cas."""
+        if not aria_rappels.est_demande_de_rappel(phrase) or contient(phrase, ["mes rappels", "annule",
+                                                                            "supprime", "efface"]):
+            return False
+        trouve = aria_rappels.comprendre_delai(phrase)
+        minuteur = contient(phrase, ["minuteur", "timer", "compte a rebours", "chrono"])
+        if trouve is None:
+            if not minuteur:
+                return False   # « rappelle-moi mon RPG » : une question sur la mémoire, pas un rappel
+            self.voix.parler("Un minuteur de combien de temps ? Par exemple : « minuteur 5 minutes ».")
+            return True
+        quand, morceau = trouve
+        message = aria_rappels.message_du_rappel(original, phrase, morceau)
+        erreur = aria_rappels.programmer(quand, message, minuteur)
+        if erreur:
+            self.voix.alerte(f"Je n'ai pas pu programmer le rappel : {erreur}")
+            return True
+        heure = aria_rappels.quand_lisible(quand)
+        if minuteur:
+            self.voix.parler(f"Minuteur lancé : je te préviens {heure}.", brut=True)
+        elif message:
+            self.voix.parler(f"C'est noté : {heure}, je te rappellerai {aria_rappels.de_ou_d(message)}.",
+                             brut=True)
+        else:
+            self.voix.parler(f"C'est noté : je te préviens {heure}.", brut=True)
+        self.voix.parler("Même si tu me fermes, la notification arrivera (sauf si tu éteins l'ordinateur).",
+                         style="dim")
+        return True
+
+    def cmd_rappels(self, phrase: str) -> None:
+        """« mes rappels » : la liste ; « annule mes rappels » : en choisir à annuler."""
+        rappels = aria_rappels.lire_rappels()
+        if not rappels:
+            self.voix.parler("Aucun rappel en attente.")
+            return
+        t = Table(show_header=False, box=None, padding=(0, 2))
+        t.add_column(style="bold yellow")
+        t.add_column(style="cyan")
+        t.add_column()
+        for n, r in enumerate(rappels, 1):
+            quand = datetime.fromtimestamp(r["quand"])
+            quoi = r["message"] or ("minuteur" if r.get("minuteur") else "rappel")
+            t.add_row(str(n), aria_rappels.heure_lisible(quand), quoi)
+        console.print(Panel(t, title="[bold]⏰ RAPPELS[/]", border_style="yellow", expand=False))
+        if not contient(phrase, ["annule", "supprime", "efface", "arrete"]):
+            self.voix.parler("Pour en annuler un : « annule mes rappels ».", style="dim")
+            return
+        if len(rappels) == 1:
+            self.voix.parler("J'annule ce rappel ?")
+            choisis = rappels if self.confirmer() else []
+        else:
+            try:
+                r = normaliser(console.input("[bold yellow]TOI ›[/] [dim](lequel j'annule ? un numéro, "
+                                             "plusieurs « 1 3 », « tous », ou « non »)[/] "))
+            except (EOFError, KeyboardInterrupt):
+                r = ""
+            if r in ("tous", "tout", "les deux", "les trois"):
+                choisis = rappels
+            else:
+                choisis = [rappels[int(m) - 1] for m in r.split() if m.isdigit() and 1 <= int(m) <= len(rappels)]
+        if not choisis:
+            self.voix.parler("D'accord, je les garde.", style="dim")
+            return
+        for r in choisis:
+            aria_rappels.annuler(r)
+        self.voix.parler("Rappel annulé." if len(choisis) == 1 else f"{len(choisis)} rappels annulés.")
 
     def cmd_applications(self, _phrase: str) -> None:
         """« mes applications » : celles du menu de KDE, qu'elle peut lancer (« lance firefox »)."""
@@ -785,13 +866,7 @@ class Aria:
     # ---------------- prononciation du nom ----------------
 
     def prononciation_nom(self) -> str:
-        nom = self.memoire.get("utilisateur") or "opérateur"
-        choisie = self.memoire.get("prononciation")
-        if choisie and choisie.lower().endswith("y"):
-            # « Jerry », « Tony »… : lus comme de l'anglais, avec un r que la voix française
-            # ne sait pas dire (elle bafouille « Djé »). On les réécrit : Jerry -> Jéri.
-            choisie = franciser(choisie)
-        return choisie or prononciation_devinee(nom)
+        return prononciation_utilisateur(self.memoire)
 
     def appliquer_prononciation(self) -> None:
         """La voix dit « Jerry » quand elle lit « j3rry » (le texte à l'écran ne change pas)."""
@@ -1026,7 +1101,8 @@ class Aria:
         if erreur:
             self.voix.alerte(f"Ça n'a pas marché : {erreur}")
         elif action.outil not in ("eteindre", "redemarrer"):
-            self.voix.parler(action.reussite or "C'est fait.", style="dim", brut=True)
+            message = action.reussite() if callable(action.reussite) else action.reussite
+            self.voix.parler(message or "C'est fait.", style="dim", brut=True)
 
     def confirmer(self) -> bool:
         """« Je le fais ? » : oui / non au clavier, ou F5 (« écoute ») pour répondre au micro."""
