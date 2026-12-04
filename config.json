@@ -25,6 +25,7 @@
     "vitesse_parole": 1.0,
     "lecteur": "aplay",
     "modele_whisper": "small",
+    "precision_whisper": 5,
     "enregistreur": "arecord",
     "mode_ecoute": "touche",
     "facteur_seuil": 3.0,

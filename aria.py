@@ -43,7 +43,7 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        salutation, sauver_journal, sauver_memoire,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
-from aria_voix import DecoupeurPhrases, Ecoute, Parole
+from aria_voix import DecoupeurPhrases, Ecoute, Parole, contexte_ecoute
 from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
@@ -805,6 +805,9 @@ class Aria:
                                      style="dim", brut=True)
                 return
             with console.status("[cyan]✎ Je transcris…[/]", spinner="dots"):
+                self.ecoute.contexte = contexte_ecoute(
+                    self.config["nom_ia"], self.memoire.get("utilisateur") or "opérateur",
+                    [p["nom"] for p in self.config["programmes"]])
                 texte = self.ecoute.transcrire(son)
         except KeyboardInterrupt:
             self.voix.parler("Écoute annulée.", style="dim")

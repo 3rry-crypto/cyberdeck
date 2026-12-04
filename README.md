@@ -76,7 +76,10 @@ Ensuite, rien ne change : `python3 aria_tui.py` utilise `.venv/` tout seul.
 
 Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix_piper`,
 `vitesse_parole` (1.2 = plus lent), `mode_ecoute` (`touche` ou `silence`), `facteur_seuil`, `modele_whisper` (`base` = plus rapide, `small` =
-plus précis), `silence_fin` (secondes), `attente_parole`, `lecteur` / `enregistreur`.
+plus précis), `precision_whisper` (1 = rapide, 5 = précis), `silence_fin` (secondes), `attente_parole`, `lecteur` / `enregistreur`.
+
+**Elle comprend mal ?** `.venv/bin/python test_ecoute.py` enregistre une phrase, te la fait
+réécouter et la transcrit avec plusieurs réglages (`--rejouer` pour réutiliser le même son).
 
 **Le micro ne marche pas ?** `.venv/bin/python test_micro.py` affiche le volume en direct et
 dit quoi régler. Un bruit de fond au-dessus de 15000 veut dire que le micro **sature** (volume
@@ -156,6 +159,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.9.2** : Whisper plus précis (compare 5 transcriptions, phrase de contexte avec le nom
+  d'ARIA, ton prénom et ses commandes) ; `test_ecoute.py`.
 - **v0.9.1** : écoute « touche » (F5 / F5) insensible à la télé, détection d'un micro saturé,
   bruit de fond mesuré en continu en mode « silence ».
 - **v0.9** : la voix ! Piper (parole, phrase par phrase pendant l'écriture) et

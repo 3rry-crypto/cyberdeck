@@ -221,9 +221,19 @@ def volume(bloc: bytes) -> float:
     return (sum(e * e for e in echantillons) / len(echantillons)) ** 0.5
 
 
+def contexte_ecoute(nom_ia: str, utilisateur: str, programmes: list[str]) -> str:
+    """La phrase d'introduction donnée à Whisper : le genre de phrases qu'il va entendre."""
+    return (f"Conversation en français entre {utilisateur} et {nom_ia}, l'intelligence artificielle "
+            f"de son cyberdeck. Quelle heure est-il ? Quelle est la date ? Donne-moi l'état du deck. "
+            f"Batterie, température, mémoire, disque, réseau. Lance le {', le '.join(programmes[:4])}. "
+            f"Retiens que… Tu te souviens de… Montre-moi ton journal. Raconte-moi une histoire.")
+
+
 class Ecoute:
     def __init__(self, reglages: dict):
         self.modele = reglages.get("modele_whisper", "small")   # tiny, base, small, medium
+        self.beam = reglages.get("precision_whisper", 5)         # 1 = rapide, 5 = précis
+        self.contexte = ""  # rempli par ARIA : son nom, ton prénom, ses commandes (voir contexte_ecoute)
         self.enregistreur = reglages.get("enregistreur", "arecord")
         self.silence_fin = reglages.get("silence_fin", 1.2)     # secondes de silence pour s'arrêter
         self.duree_max = reglages.get("duree_max", 30)
@@ -341,13 +351,25 @@ class Ecoute:
         return bytes(son) if parle else None
 
     # -- transcription ------------------------------------------------------------
-    def transcrire(self, son: bytes) -> str:
+    def transcrire(self, son: bytes, beam: int | None = None, contexte: str | None = None) -> str:
+        """Transforme le son en texte.
+        beam : nombre de transcriptions que Whisper compare avant de choisir (1 = la plus
+               rapide, 5 = plus précise mais un peu plus lente).
+        contexte : phrase d'introduction qui dit à Whisper à quoi s'attendre (vocabulaire,
+                   noms propres). Ça l'aide énormément avec un micro moyen ou du bruit."""
         import numpy as np
         audio = np.frombuffer(son, dtype=np.int16).astype(np.float32) / 32768.0
-        segments, _info = self._whisper.transcribe(audio, language="fr", beam_size=1,
-                                                   vad_filter=True)
+        contexte = self.contexte if contexte is None else contexte
+        segments, _info = self._whisper.transcribe(
+            audio, language="fr", beam_size=beam or self.beam, vad_filter=True,
+            initial_prompt=contexte or None, condition_on_previous_text=False)
         texte = " ".join(s.text.strip() for s in segments).strip()
         if any(h in texte.lower() for h in HALLUCINATIONS):
+            return ""
+        # Dans le silence, Whisper recopie parfois un long morceau de sa phrase d'introduction :
+        # on l'ignore. (Une phrase courte comme « Quelle heure est-il ? » est une vraie question.)
+        if (contexte and len(texte.split()) >= 8
+                and texte.lower().strip(" .?!") in contexte.lower()):
             return ""
         return texte
 
