@@ -44,7 +44,7 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
 from aria_outils import Outils, est_oui
-from aria_voix import DecoupeurPhrases, Ecoute, Parole, contexte_ecoute
+from aria_voix import DecoupeurPhrases, Ecoute, Parole, contexte_ecoute, prononciation_devinee
 from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
@@ -250,6 +250,15 @@ class Aria:
             (["reparle", "voix on", "active ta voix", "remets ta voix"], self.cmd_reparler),
             (["verification", "verifie avant", "verifier avant", "envoi direct", "envoie direct"],
              self.cmd_verification),
+            (["prononce mon nom", "prononces mon nom", "prononcer mon nom", "prononce tu mon nom",
+              "prononce mon prenom", "prononce mon pseudo", "mon nom se prononce",
+              "mon prenom se prononce", "mon pseudo se prononce", "ca se prononce",
+              "prononciation de mon nom", "prononciation"], self.cmd_prononciation),
+            (["oublie le souvenir", "oublie ce souvenir", "oublie le dernier souvenir",
+              "efface le souvenir", "efface ce souvenir", "efface le dernier souvenir",
+              "supprime le souvenir", "supprime ce souvenir", "supprime le dernier souvenir",
+              "oublie les souvenirs", "efface les souvenirs", "supprime les souvenirs",
+              "oublie le souvenir sur", "efface le souvenir sur"], self.cmd_oublier_souvenir),
             (["retiens que", "retiens qu", "retiens bien que", "souviens toi que", "souviens toi qu",
               "note que", "note qu", "n oublie pas que", "n oublie pas qu"],
              self.cmd_retenir),
@@ -280,6 +289,7 @@ class Aria:
         probleme_voix = self.parole.charger() if self.voix_active else None
         if self.voix_active and probleme_voix is None:
             self.voix.parole = self.parole  # à partir d'ici, elle parle à voix haute
+        self.appliquer_prononciation()
         self.memoire["demarrages"] = self.memoire.get("demarrages", 0) + 1
         self.memoire.setdefault("premiere_activation", datetime.now().isoformat(timespec="minutes"))
         premier = self.memoire["demarrages"] == 1 or not self.memoire.get("utilisateur")
@@ -415,7 +425,8 @@ class Aria:
         for mots, fonction in self.intentions:
             if not contient(sans_nom, mots):
                 continue
-            if (not self.cerveau_pret or courte or fonction == self.cmd_nom
+            if (not self.cerveau_pret or courte
+                    or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
                 fonction(sans_nom)
                 return
@@ -652,7 +663,9 @@ class Aria:
         ancien = self.memoire.get("utilisateur")
         if nom != ancien:
             self.memoire["utilisateur"] = nom
+            self.memoire.pop("prononciation", None)   # l'ancienne ne vaut plus pour ce nom
             sauver_memoire(self.memoire)
+            self.appliquer_prononciation()
             self.voix.parler("Entendu. Je t'appellerai désormais {utilisateur}.")
         # Une longue phrase contient sûrement autre chose : le modèle s'en occupe
         if len(phrase.split()) > 6:
@@ -736,6 +749,93 @@ class Aria:
         self.voix.parler(f"D'après mon journal, le {date_lisible(e['date'])} : {e['resume']}", brut=True)
         if len(self.journal) > 1:
             self.voix.parler("Tape « journal » pour voir mes autres souvenirs.", style="dim")
+
+    # ---------------- prononciation du nom ----------------
+
+    def prononciation_nom(self) -> str:
+        nom = self.memoire.get("utilisateur") or "opérateur"
+        return self.memoire.get("prononciation") or prononciation_devinee(nom)
+
+    def appliquer_prononciation(self) -> None:
+        """La voix dit « Jerry » quand elle lit « j3rry » (le texte à l'écran ne change pas)."""
+        nom = self.memoire.get("utilisateur") or ""
+        self.parole.prononciations = {nom: self.prononciation_nom()} if nom else {}
+
+    def cmd_prononciation(self, phrase: str) -> None:
+        """« Prononce mon nom » : elle le dit. « Mon nom se prononce Djérie » : elle retient."""
+        original = self.derniere_entree or phrase
+        trouve = re.search(r"prononc\w*\s*(.*)$", original, re.IGNORECASE)
+        reste = trouve.group(1) if trouve else ""
+        for motif in (r"^(-?tu|-?le)\s+", r"^(de\s+)?(mon|ton)\s+(nom|pr[ée]nom|pseudo)\b\s*",
+                      r"^(comme|ainsi)\s*(ça|ca)?\b\s*", r"^[,:;.!?«»\"'\s]+",
+                      r"[\s,.;!?]*(s'il te pla[iî]t|stp|svp)?[\s.!?»\"']*$"):
+            reste = re.sub(motif, "", reste, flags=re.IGNORECASE).strip()
+        nom = self.memoire.get("utilisateur") or "opérateur"
+        if reste and len(reste.split()) <= 3:
+            self.memoire["prononciation"] = reste
+            sauver_memoire(self.memoire)
+            self.appliquer_prononciation()
+            self.voix.parler(f"Compris : désormais, je dis ton nom comme ça : {nom}.", brut=True)
+            return
+        self.voix.parler(f"Je prononce ton nom comme ça : {nom}.", brut=True)
+        self.voix.parler("Si ce n'est pas bon, dis-moi « mon nom se prononce », suivi de la bonne "
+                         "façon de l'écrire pour qu'il sonne juste (par exemple : Djéri).", style="dim")
+
+    # ---------------- oublier un souvenir précis ----------------
+
+    def cmd_oublier_souvenir(self, phrase: str) -> None:
+        """« oublie le dernier souvenir », « oublie le souvenir sur l'humilité »."""
+        if not self.journal:
+            self.voix.parler("Mon journal est vide : il n'y a rien à oublier.")
+            return
+        if contient(phrase, ["dernier"]):
+            candidats = [len(self.journal) - 1]
+        else:
+            sujet = re.sub(r"^.*?souvenirs?\s*", "", phrase)
+            sujet = re.sub(r"^(sur|de|du|des|d|a propos de|a propos d|qui parle de|qui parle d|ou)\s+",
+                           "", sujet).strip()
+            if not sujet:
+                self.voix.parler("Quel souvenir ? Dis par exemple « oublie le souvenir sur les volcans », "
+                                 "ou « oublie le dernier souvenir ».")
+                return
+            # D'abord les souvenirs qui contiennent tous les mots du sujet ; sinon, les plus proches.
+            mots = set(mots_importants(sujet))
+            candidats = [i for i, e in enumerate(self.journal)
+                         if mots and mots <= set(mots_importants(e["resume"]))][-9:]
+            if not candidats:
+                candidats = [i for _, i in self.memoire_longue.chercher(sujet, self.journal, 3)]
+            if not candidats:
+                self.voix.parler("Je ne trouve aucun souvenir sur ce sujet dans mon journal.")
+                return
+        t = Table(show_header=False, box=None, padding=(0, 2))
+        t.add_column(style="bold yellow")
+        t.add_column(style="cyan")
+        t.add_column()
+        for n, i in enumerate(candidats, 1):
+            e = self.journal[i]
+            t.add_row(str(n), date_lisible(e["date"]), e["resume"])
+        console.print(t)
+        if len(candidats) == 1:
+            self.voix.parler("J'oublie ce souvenir ?")
+            choisis = candidats if self.confirmer() else []
+        else:
+            try:
+                r = normaliser(console.input("[bold yellow]TOI ›[/] [dim](lequel j'oublie ? un numéro, "
+                                             "plusieurs « 1 3 », « tous », ou « non »)[/] "))
+            except (EOFError, KeyboardInterrupt):
+                r = ""
+            if r in ("tous", "tout", "les trois", "les deux", "tous les souvenirs"):
+                choisis = candidats
+            else:
+                choisis = [candidats[int(m) - 1] for m in r.split()
+                           if m.isdigit() and 1 <= int(m) <= len(candidats)]
+        if not choisis:
+            self.voix.parler("D'accord, je garde tout.", style="dim")
+            return
+        self.journal = [e for i, e in enumerate(self.journal) if i not in set(choisis)]
+        sauver_journal(self.journal)
+        self.memoire_longue._sauver_cache(self.journal)   # retire aussi leurs vecteurs
+        self.voix.parler("C'est oublié." if len(choisis) == 1 else f"{len(choisis)} souvenirs oubliés.")
 
     def cmd_effacer_journal(self, _phrase: str) -> None:
         if not self.journal and not self.cerveau.session:

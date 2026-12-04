@@ -163,6 +163,18 @@ le terminal reste ouvert. Au démarrage, ARIA attend jusqu'à 20 s qu'Ollama soi
   `retiens que mon jeu s'appelle Neon Rift`.
 - `~/.config/cyberdeck/vecteurs.json` : l'index de recherche du journal (recalculé si besoin).
 
+### Oublier un souvenir précis
+
+- `oublie le dernier souvenir`
+- `oublie le souvenir sur l'humilité` : elle montre les souvenirs trouvés, numérotés ; tu choisis
+  (`1`, `1 3`, `tous` ou `non`). S'il n'y en a qu'un, elle demande « J'oublie ce souvenir ? ».
+
+### Prononciation de ton nom
+
+Un pseudo comme « j3rry » est lu « Jerry » (les chiffres deviennent des lettres). Pour une autre
+prononciation : `mon nom se prononce Djéri` (écris-le comme il doit sonner). `prononce mon nom`
+pour l'entendre. Le nom affiché à l'écran ne change pas.
+
 ### Mémoire intelligente
 
 À chaque message envoyé au modèle, ARIA ne relit pas tout son journal : elle choisit les
@@ -197,6 +209,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.11** : oublier un souvenir précis, prononciation du nom, ARIA ne confond plus « tu » et
+  « je » en relisant son journal.
 - **v0.10.2** : luminosité réglée par KDE (plus besoin du groupe « video »).
 - **v0.10.1** : Whisper connaît les mots des outils (« luminosité » n'est plus compris « humilité »),
   message clair si le réglage de luminosité n'a pas les droits.

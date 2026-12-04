@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.10.2"
+VERSION = "0.11.0"
 
 
 def utiliser_venv() -> None:
@@ -261,7 +261,9 @@ class Cerveau:
             souvenirs += f"Date de ta toute première activation : {date_lisible(premiere_activation)}.\n"
         if souvenirs_choisis:
             souvenirs += ("Voici ce que ton journal contient d'utile pour ce message "
-                          "(du plus ancien au plus récent) :\n")
+                          "(du plus ancien au plus récent). C'est TOI qui as écrit ces lignes : "
+                          f"« {utilisateur} m'a dit » veut dire qu'il te l'a dit, à toi ; « il » ou "
+                          f"« lui » désigne {utilisateur}. Quand tu lui en parles, dis « tu m'as dit » :\n")
             souvenirs += "".join(f"- {date_lisible(e['date'])} : {e['resume']}\n" for e in souvenirs_choisis)
             souvenirs += ("Utilise ces souvenirs naturellement quand c'est pertinent. Si on te parle d'un "
                           "événement passé qui n'est pas écrit ici, dis franchement que tu ne t'en souviens "

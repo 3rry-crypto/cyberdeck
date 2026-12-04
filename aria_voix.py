@@ -43,6 +43,17 @@ REMPLACEMENTS = [
 ]
 
 
+LEET = str.maketrans("0134578", "oieastb")
+
+
+def prononciation_devinee(nom: str) -> str:
+    """« j3rry » -> « jerry » : un pseudo avec des chiffres à la place des lettres.
+    Un nom sans chiffre (ou fait que de chiffres) est rendu tel quel."""
+    if any(c.isdigit() for c in nom) and any(c.isalpha() for c in nom):
+        return nom.translate(LEET).capitalize()
+    return nom
+
+
 def texte_a_dire(texte: str) -> str:
     """Enlève ce qui ne se prononce pas (émojis, symboles) et écrit en toutes lettres
     ce que Piper lirait mal (« 85 % » -> « 85 pour cent »)."""
@@ -92,6 +103,8 @@ class Parole:
         self._generation = 0             # augmente à chaque « tais-toi » : les phrases en cours sont abandonnées
         self._processus = None
         self._occupee = threading.Event()
+        # Comment dire certains mots : {"j3rry": "Jerry"} (réglé par ARIA, commande « prononce mon nom »)
+        self.prononciations: dict[str, str] = {}
 
     def charger(self) -> str | None:
         """Charge la voix. None si tout va bien, sinon la raison."""
@@ -121,6 +134,9 @@ class Parole:
 
     def dire(self, texte: str) -> None:
         """Ajoute une phrase à dire (sans attendre : ARIA continue pendant qu'elle parle)."""
+        for ecrit, dit in self.prononciations.items():
+            if ecrit and dit:
+                texte = re.sub(rf"(?<!\w){re.escape(ecrit)}(?!\w)", dit, texte, flags=re.IGNORECASE)
         texte = texte_a_dire(texte)
         if self.prete and self.actif and texte:
             self._file.put((self._generation, texte))
