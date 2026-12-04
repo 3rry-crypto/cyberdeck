@@ -42,6 +42,8 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        salutation, sauver_journal, sauver_memoire,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
+from aria_voix import DecoupeurPhrases, Ecoute, Parole
+from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
 # Couleurs et console
@@ -63,6 +65,13 @@ class Voix:
     def __init__(self, config: dict, memoire: dict):
         self.config = config
         self.memoire = memoire
+        self.parole: Parole | None = None   # la vraie voix (Piper), branchée au démarrage
+
+    def dire(self, texte: str, style: str = "white") -> None:
+        """Prononce le texte à voix haute (si la voix est active).
+        Les messages techniques (en gris, « dim ») restent silencieux."""
+        if self.parole and "dim" not in style:
+            self.parole.dire(texte)
 
     def remplir(self, texte: str) -> str:
         """Remplace {ia}, {deck}, {utilisateur} dans les textes."""
@@ -80,6 +89,7 @@ class Voix:
         brut=True : texte affiché tel quel (pour les réponses du modèle)."""
         if not brut:
             texte = self.remplir(texte)
+        self.dire(texte, style)   # elle parle pendant que le texte s'écrit
         console.print(f"[{COULEUR_IA}]{self.config['nom_ia']} ›[/] ", end="")
         if RAPIDE:
             console.print(texte, style=style, markup=False, highlight=False)
@@ -96,15 +106,20 @@ class Voix:
         console.print(f"[{COULEUR_IA}]{self.config['nom_ia']} ›[/] ", end="")
         vitesse = 0 if RAPIDE else self.config.get("vitesse_texte", 0.02)
         texte = ""
+        phrases = DecoupeurPhrases()   # chaque phrase terminée part tout de suite à la voix
         try:
             for morceau in morceaux:
                 texte += morceau
+                for phrase in phrases.ajouter(morceau):
+                    self.dire(phrase, style)
                 if not vitesse:
                     console.print(morceau, style=style, end="", markup=False, highlight=False)
                     continue
                 for lettre in morceau:
                     console.print(lettre, style=style, end="", markup=False, highlight=False)
                     time.sleep(vitesse * (6 if lettre in ".!?" else 1))
+            for phrase in phrases.fin():
+                self.dire(phrase, style)
         finally:
             console.print()  # même si la réponse est coupée (Ctrl+C, erreur)
         return texte
@@ -214,12 +229,22 @@ class Aria:
         self.memoire_longue = MemoireLongue(self.cerveau, self.config.get("ia_locale", {}))
         # Journal en cours de route : un résumé tous les N échanges avec le modèle
         self.journal_tous_les = self.config.get("ia_locale", {}).get("journal_tous_les", 6)
+        # La voix : parler (Piper) et écouter (Whisper). Optionnelle, voir aria_voix.py
+        reglages_voix = self.config.get("voix", {})
+        self.voix_active = reglages_voix.get("active", True)
+        self.parole = Parole(reglages_voix)
+        self.ecoute = Ecoute(reglages_voix)
+        if self.voix_active:
+            self.ecoute.charger_en_arriere_plan()  # Whisper met quelques secondes à charger
         self.derniere_entree = ""  # phrase d'origine (avec majuscules et accents)
 
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
             (["quitter", "au revoir", "bye", "exit", "eteins toi"], self.cmd_quitter),
+            (["ecoute", "ecoute moi"], self.cmd_ecouter),
+            (["tais toi", "silence", "chut", "coupe ta voix", "voix off"], self.cmd_taire),
+            (["reparle", "voix on", "active ta voix", "remets ta voix"], self.cmd_reparler),
             (["retiens que", "retiens qu", "retiens bien que", "souviens toi que", "souviens toi qu",
               "note que", "note qu", "n oublie pas que", "n oublie pas qu"],
              self.cmd_retenir),
@@ -247,6 +272,9 @@ class Aria:
 
     def demarrer(self) -> None:
         capteurs = sequence_boot(self.config)
+        probleme_voix = self.parole.charger() if self.voix_active else None
+        if self.voix_active and probleme_voix is None:
+            self.voix.parole = self.parole  # à partir d'ici, elle parle à voix haute
         self.memoire["demarrages"] = self.memoire.get("demarrages", 0) + 1
         self.memoire.setdefault("premiere_activation", datetime.now().isoformat(timespec="minutes"))
         premier = self.memoire["demarrages"] == 1 or not self.memoire.get("utilisateur")
@@ -272,6 +300,8 @@ class Aria:
             self.resume_demarrage(capteurs)
 
         self.verifier_cerveau()
+        if self.voix_active:
+            self.annoncer_voix(probleme_voix)
         self.memoire["dernier_demarrage"] = datetime.now().isoformat(timespec="minutes")
         sauver_memoire(self.memoire)
         self.voix.parler("Tape « aide » pour la liste des commandes.", style="dim")
@@ -300,6 +330,19 @@ class Aria:
                              "Je fonctionne en mode simplifié.", style="yellow")
         if self.cerveau_pret:
             self.verifier_memoire_longue()
+
+    def annoncer_voix(self, probleme_parole: str | None) -> None:
+        parole = "en ligne" if probleme_parole is None else f"muette ({probleme_parole})"
+        if self.ecoute.prete:
+            oreille = "prête"
+        elif self.ecoute.probleme == "pas encore chargée":
+            oreille = "en chargement"
+        else:
+            oreille = f"indisponible ({self.ecoute.probleme})"
+        self.voix.parler(f"Voix : {parole} · Écoute : {oreille}.", style="dim", brut=True)
+        if self.ecoute.prete or self.ecoute.probleme == "pas encore chargée":
+            self.voix.parler("Pour me parler : tape « écoute » (ou F5 dans l'interface), "
+                             "puis parle. « tais-toi » me rend muette.", style="dim")
 
     def verifier_memoire_longue(self) -> None:
         """Recherche dans le journal : par le sens (embeddings) si possible, sinon par mots-clés."""
@@ -453,6 +496,8 @@ class Aria:
         t.add_row("retiens que <…>", "Lui dicter un souvenir, mot pour mot")
         t.add_row("efface ton journal", "Effacer tous ses souvenirs")
         t.add_row("(n'importe quoi d'autre)", "Discussion libre avec le modèle local")
+        t.add_row("écoute", "Lui parler au micro (F5 dans l'interface)")
+        t.add_row("tais-toi / reparle", "Couper / remettre sa voix")
         t.add_row("quitter", "Mettre l'IA en veille")
         console.print(Panel(t, title="[bold]COMMANDES[/]", border_style="yellow", expand=False))
 
@@ -720,13 +765,73 @@ class Aria:
             self.voix.parler(f"Noté dans mon journal : {resume}", style="dim", brut=True)
         self.cerveau.session.clear()
 
+    def cmd_ecouter(self, phrase: str) -> None:
+        """« écoute » : ARIA enregistre le micro jusqu'à un silence, puis traite la phrase
+        exactement comme si tu l'avais tapée."""
+        if phrase not in ("ecoute", "ecoute moi"):   # « écoute, j'ai une idée… » : discussion normale
+            self.repondre_inconnu(phrase, self.derniere_entree)
+            return
+        if not self.voix_active:
+            self.voix.parler("La voix est désactivée dans config.json (« voix » → « active »).")
+            return
+        if not self.ecoute.prete:
+            with console.status("[cyan]⟳ Chargement de l'écoute…[/]", spinner="dots"):
+                probleme = self.ecoute.attendre_chargement()
+            if probleme:
+                self.voix.parler(f"Je ne peux pas t'écouter : {probleme}.", style="yellow", brut=True)
+                return
+        self.parole.taire()  # elle se tait pour ne pas s'entendre elle-même
+        try:
+            with console.status("[bold green]🎙 Je t'écoute… parle maintenant.[/]  "
+                                "[dim](un silence termine, Ctrl+C pour annuler)[/]", spinner="dots"):
+                son = self.ecoute.enregistrer()
+            if not son:
+                self.voix.parler("Je n'ai rien entendu.", style="dim")
+                return
+            with console.status("[cyan]✎ Je transcris…[/]", spinner="dots"):
+                texte = self.ecoute.transcrire(son)
+        except KeyboardInterrupt:
+            self.voix.parler("Écoute annulée.", style="dim")
+            return
+        except Exception as e:  # micro absent, problème de son…
+            self.voix.alerte(f"Souci avec le micro ou la transcription : {e}")
+            return
+        if not texte:
+            self.voix.parler("Je n'ai pas bien compris. Tu peux répéter ?")
+            return
+        console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
+        console.print(texte, markup=False, highlight=False)
+        phrase = normaliser(texte)
+        if not phrase or phrase in ("ecoute", "ecoute moi"):
+            return
+        self.derniere_entree = texte
+        self.repondre(phrase, texte)
+
+    def cmd_taire(self, _phrase: str) -> None:
+        self.parole.taire()
+        if self.parole.prete:
+            self.parole.actif = False
+            self.voix.parler("D'accord, je me tais. Dis « reparle » pour réentendre ma voix.", style="dim")
+        else:
+            self.voix.parler("Je n'avais pas de voix de toute façon.", style="dim")
+
+    def cmd_reparler(self, _phrase: str) -> None:
+        if not self.parole.prete:
+            self.voix.parler("Ma voix n'est pas installée. Lance ./installer_voix.sh dans le dossier du deck.")
+            return
+        self.parole.actif = True
+        self.voix.parler("Ma voix est de retour.")
+
     def cmd_quitter(self, _phrase: str) -> None:
         self.ecrire_journal()
         self.voix.parler("Mise en veille. À bientôt, {utilisateur}.")
+        if self.parole.prete:
+            self.parole.attendre(8)  # finir la phrase avant de s'éteindre
         self.actif = False
 
 
 def main() -> None:
+    utiliser_venv()
     if not verrouiller_instance():
         raise SystemExit(MESSAGE_DEJA_LANCEE)
     aria = Aria()

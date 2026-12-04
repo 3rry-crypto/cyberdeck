@@ -18,6 +18,18 @@
     "journal_apres_inactivite": 120,
     "attente_demarrage": 20
   },
+  "voix": {
+    "active": true,
+    "parler": true,
+    "voix_piper": "fr_FR-siwis-medium",
+    "vitesse_parole": 1.0,
+    "lecteur": "aplay",
+    "modele_whisper": "small",
+    "enregistreur": "arecord",
+    "silence_fin": 1.2,
+    "attente_parole": 6,
+    "duree_max": 20
+  },
   "personnalite": {
     "tutoiement": true,
     "caractere": "calme, serviable, un peu mystérieuse, avec une touche d'humour",

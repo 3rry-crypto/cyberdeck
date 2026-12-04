@@ -1,4 +1,4 @@
-# ARIA — IA domestique du cyberdeck (prototype v0.8)
+# ARIA — IA domestique du cyberdeck (prototype v0.9)
 
 ## Organisation du code
 
@@ -6,6 +6,8 @@
 |---|---|
 | `aria_core.py` | Le « cerveau », sans affichage : config, mémoire, journal, capteurs, alertes, dialogue avec Ollama |
 | `aria_memoire.py` | La mémoire intelligente : choisit les souvenirs utiles à chaque question |
+| `aria_voix.py` | La voix : parler (Piper) et écouter (faster-whisper) |
+| `installer_voix.sh` | Installe la voix (une seule fois) |
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
 | `config.json` | Personnalité, programmes, visite, connaissances |
@@ -30,8 +32,8 @@ python3 aria_tui.py
 ```
 
 Discussion à gauche, état du deck en direct et programmes cliquables à droite.
-Raccourcis : F1 aide, F2 état, F3 journal, Ctrl+L effacer, Ctrl+Q mettre en veille,
-Échap pour afficher d'un coup la phrase qu'ARIA est en train d'écrire.
+Raccourcis : F1 aide, F2 état, F3 journal, F5 parler au micro, Ctrl+L effacer, Ctrl+Q mettre en veille,
+Échap pour afficher d'un coup la phrase qu'ARIA est en train d'écrire (et la faire taire).
 `python3 aria_tui.py --rapide` désactive l'effet machine à écrire.
 `aria.py` reste disponible comme interface de secours (mêmes commandes, même mémoire).
 
@@ -48,6 +50,35 @@ La réponse s'affiche au fur et à mesure que le modèle l'écrit (streaming) : 
 d'attendre la fin de la réflexion. Ctrl+C (interface classique) coupe une réponse en cours.
 Réglages dans `config.json` → `ia_locale` : `modele`, `souvenirs` (nombre d'échanges
 retenus), `longueur_max` (longueur des réponses), `active` (false pour désactiver).
+
+## La voix (optionnelle)
+
+ARIA peut parler à voix haute et t'écouter au micro, entièrement en local (processeur,
+sans internet une fois installée).
+
+```bash
+./installer_voix.sh
+```
+
+Le script installe `python3-venv` et `alsa-utils` si besoin, crée un Python à part dans
+`.venv/` (avec Piper et faster-whisper), télécharge la voix française `fr_FR-siwis-medium`
+et le modèle de reconnaissance Whisper `small` (environ 600 Mo en tout, dans
+`~/.local/share/cyberdeck/voix/`), puis fait parler ARIA pour tester le haut-parleur.
+Ensuite, rien ne change : `python3 aria_tui.py` utilise `.venv/` tout seul.
+
+- **Elle parle** pendant qu'elle écrit, phrase par phrase (les messages techniques en gris
+  restent silencieux). **Échap** la fait taire ; `tais-toi` la rend muette, `reparle` lui
+  rend la voix.
+- **Elle écoute** : **F5** (ou le bouton 🎙, ou la commande `écoute`), puis parle. Un silence
+  d'environ 1 seconde termine l'enregistrement ; ta phrase est traitée comme si tu l'avais tapée.
+
+Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix_piper`,
+`vitesse_parole` (1.2 = plus lent), `modele_whisper` (`base` = plus rapide, `small` =
+plus précis), `silence_fin` (secondes), `attente_parole`, `lecteur` / `enregistreur`.
+
+Autres voix françaises : `fr_FR-upmc-medium`, `fr_FR-tom-medium`, `fr_FR-gilles-low`…
+(`./installer_voix.sh fr_FR-upmc-medium`, puis changer `voix_piper`).
+Pour tout désinstaller : `rm -rf .venv ~/.local/share/cyberdeck/voix`.
 
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
@@ -113,10 +144,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 `aide`, `visite`, `état`, `programmes`, `lancer <nom|n°>`, `batterie`, `température`,
 `mémoire`, `disque`, `réseau`, `heure`, `date`, `appelle-moi`, `efface`, `oublie`, `journal`,
-`souvenirs <sujet>`, `retiens que <…>`, `efface ton journal`, `quitter`
+`souvenirs <sujet>`, `retiens que <…>`, `efface ton journal`, `écoute`, `tais-toi`, `reparle`, `quitter`
 
 ## Historique des versions
 
+- **v0.9** : la voix ! Piper (parole, phrase par phrase pendant l'écriture) et
+  faster-whisper (écoute au micro, F5), installation par `./installer_voix.sh`.
 - **v0.8.3** : tri relatif des souvenirs (écart au meilleur score), proximité toujours affichée.
 - **v0.8.2** : une seule ARIA à la fois (deux ARIA s'effaçaient le journal l'une de l'autre).
 - **v0.8.1** : le journal s'écrit pendant la discussion, plus seulement en quittant.
@@ -129,6 +162,5 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 ## Prochaines étapes
 
 - Outils : actions proposées par le modèle, toujours avec confirmation
-- Voix : Piper (synthèse) et faster-whisper (reconnaissance), touche « appuyer pour parler »
 - Niveau 4 : accès internet surveillé (lecture seule, validation des sites, journal)
 - Interface graphique native : PySide6/Qt (natif KDE), en réutilisant la classe `Aria`

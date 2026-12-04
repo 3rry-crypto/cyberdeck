@@ -17,6 +17,7 @@ import fcntl
 import json
 import os
 import socket
+import sys
 import time
 import unicodedata
 import urllib.error
@@ -38,7 +39,17 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.8.3"
+VERSION = "0.9"
+
+
+def utiliser_venv() -> None:
+    """Si ./installer_voix.sh a créé le dossier .venv/, ARIA se relance toute seule avec
+    le Python de ce dossier (celui qui contient Piper et Whisper). Rien à changer dans
+    tes habitudes : « python3 aria_tui.py » suffit toujours."""
+    venv = DOSSIER / ".venv"
+    python_venv = venv / "bin" / "python"
+    if python_venv.exists() and Path(sys.prefix).resolve() != venv.resolve():
+        os.execv(str(python_venv), [str(python_venv), *sys.argv])
 
 
 _verrou = None  # fichier gardé ouvert tant qu'ARIA tourne

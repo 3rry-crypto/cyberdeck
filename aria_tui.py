@@ -96,7 +96,7 @@ class ConsoleTUI:
         class _Statut:
             def __enter__(self):
                 # « (Ctrl+C pour annuler) » n'a pas de sens dans l'interface : on l'enlève.
-                propre = re.sub(r"\s*\[dim\]\(Ctrl\+C[^)]*\)\[/\]", "", message)
+                propre = re.sub(r"\s*\[dim\]\([^)]*Ctrl\+C[^)]*\)\[/\]", "", message)
                 console.app.depuis_moteur(console.app.activite, propre)
 
             def __exit__(self, *exc):
@@ -127,8 +127,11 @@ class VoixTUI(aria.Voix):
         vitesse = 0 if aria.RAPIDE else self.config.get("vitesse_texte", 0.02)
         self.app.passer_ecriture.clear()
         texte = ""
+        phrases = aria.DecoupeurPhrases()   # chaque phrase terminée part tout de suite à la voix
         try:
             for morceau in morceaux:
+                for phrase in phrases.ajouter(morceau):
+                    self.dire(phrase, style)
                 if not vitesse or self.app.passer_ecriture.is_set():
                     texte += morceau
                     self.app.depuis_moteur(self.app.ligne_en_cours, Text.assemble(prefixe, (texte, style)))
@@ -140,6 +143,8 @@ class VoixTUI(aria.Voix):
                     texte += lettre
                     self.app.depuis_moteur(self.app.ligne_en_cours, Text.assemble(prefixe, (texte, style)))
                     time.sleep(vitesse * (6 if lettre in ".!?" else 1))
+            for phrase in phrases.fin():
+                self.dire(phrase, style)
         finally:
             # La phrase terminée (ou coupée) passe dans l'historique de la discussion.
             self.app.depuis_moteur(self.app.ligne_en_cours, None)
@@ -213,6 +218,9 @@ class AriaApp(App):
     }
     #programmes Button:hover { background: #1e6f86; color: #ffffff; }
     #raccourcis { height: auto; margin: 1 0; }
+    #ecouter { width: 1fr; height: 1; border: none; margin: 0 0 1 0;
+        background: #0d2a1a; color: #7fe07f; text-style: bold; }
+    #ecouter:hover { background: #2a6a3a; color: #ffffff; }
     #raccourcis Button { width: 1fr; min-width: 8; height: 1; border: none; margin: 0 1 0 0;
         background: #1a1030; color: #c792ea; text-style: bold; }
     #raccourcis Button:hover { background: #5a3d8a; color: #ffffff; }
@@ -222,6 +230,7 @@ class AriaApp(App):
         Binding("ctrl+q", "quitter", "Mettre en veille", priority=True),
         Binding("ctrl+l", "effacer", "Effacer l'écran"),
         Binding("escape", "passer", "Passer l'animation", show=False),
+        Binding("f5", "ecouter", "Parler"),
         Binding("f1", "commande('aide')", "Aide"),
         Binding("f2", "commande('état')", "État"),
         Binding("f3", "commande('journal')", "Journal"),
@@ -261,6 +270,7 @@ class AriaApp(App):
                         yield Button("Visite", id="cmd-visite")
                         yield Button("Journal", id="cmd-journal")
                         yield Button("Aide", id="cmd-aide")
+                    yield Button("🎙 Parler (F5)", id="ecouter")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -380,13 +390,22 @@ class AriaApp(App):
             self.envoyer(f"lancer {ident.split('-')[1]}")
         elif ident.startswith("cmd-"):
             self.envoyer(ident[4:])
+        elif ident == "ecouter":
+            self.action_ecouter()
         self.query_one("#saisie", Input).focus()
 
     def action_commande(self, texte: str) -> None:
         self.envoyer(texte)
 
     def action_passer(self) -> None:
+        """Échap : finir la phrase à l'écran d'un coup, et faire taire la voix."""
         self.passer_ecriture.set()
+        self.moteur.parole.taire()
+
+    def action_ecouter(self) -> None:
+        self.passer_ecriture.set()
+        self.moteur.parole.taire()
+        self.envoyer("écoute", afficher=False)
 
     def action_effacer(self) -> None:
         self.effacer()
@@ -399,6 +418,7 @@ class AriaApp(App):
 
 
 def main() -> None:
+    aria_core.utiliser_venv()   # Python de .venv/ (Piper, Whisper) s'il existe
     if not aria_core.verrouiller_instance():   # avant d'ouvrir l'interface
         raise SystemExit(aria_core.MESSAGE_DEJA_LANCEE)
     AriaApp().run()
