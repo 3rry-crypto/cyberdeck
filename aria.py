@@ -238,6 +238,7 @@ class Aria:
         self.parole = Parole(reglages_voix)
         self.ecoute = Ecoute(reglages_voix)
         self.outils = Outils(self.config.get("outils", {}))  # actions sur le deck, avec confirmation
+        self.outils.programmes_config = {normaliser(p["nom"]) for p in self.config["programmes"]}
         if self.voix_active:
             self.ecoute.charger_en_arriere_plan()  # Whisper met quelques secondes à charger
         self.derniere_entree = ""  # phrase d'origine (avec majuscules et accents)
@@ -273,6 +274,9 @@ class Aria:
             (["aide", "help", "commandes", "perdu"], self.cmd_aide),
             (["visite", "visite guidee"], self.cmd_visite),
             (["lancer", "lance", "ouvre", "demarre"], self.cmd_lancer),
+            (["mes applications", "applications installees", "liste des applications",
+              "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
+             self.cmd_applications),
             (["programmes", "applications", "apps", "logiciels"], self.cmd_programmes),
             (["etat", "statut", "status", "rapport", "diagnostic"], self.cmd_etat),
             (["batterie", "autonomie"], self.cmd_batterie),
@@ -530,6 +534,8 @@ class Aria:
         t.add_row("baisse le son, volume 40", "Régler le son (je demande toujours avant d'agir)")
         t.add_row("luminosité 50, baisse la luminosité", "Régler l'écran")
         t.add_row("ouvre mes documents…", "Ouvrir un dossier (documents, images, musique…)")
+        t.add_row("lance firefox, lance claude…", "Lancer une application installée")
+        t.add_row("mes applications", "La liste des applications que je peux lancer")
         t.add_row("verrouille / éteins l'écran", "Verrouiller la session, éteindre l'écran")
         t.add_row("éteins / redémarre l'ordinateur", "Éteindre, redémarrer, mettre en veille")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
@@ -570,6 +576,22 @@ class Aria:
                       "[green]✔[/]" if dispo else "[red]✘ absent[/]")
         console.print(t)
         self.voix.parler("Tape « lancer » suivi du nom ou du numéro.")
+
+    def cmd_applications(self, _phrase: str) -> None:
+        """« mes applications » : celles du menu de KDE, qu'elle peut lancer (« lance firefox »)."""
+        apps = self.outils.applications(relire=True)
+        if not apps:
+            self.voix.parler("Je ne trouve aucune application installée.")
+            return
+        t = Table(show_header=False, box=None, padding=(0, 2))
+        for _ in range(3):
+            t.add_column(style="cyan")
+        noms = [a.nom for a in apps]
+        tiers = -(-len(noms) // 3)
+        for i in range(tiers):
+            t.add_row(*(noms[i + k * tiers] if i + k * tiers < len(noms) else "" for k in range(3)))
+        console.print(Panel(t, title=f"[bold]{len(apps)} APPLICATIONS[/]", border_style="cyan", expand=False))
+        self.voix.parler("Dis « lance », suivi du nom : je te demanderai toujours avant.")
 
     def cmd_lancer(self, phrase: str) -> None:
         mots = phrase.split()
@@ -978,8 +1000,11 @@ class Aria:
     def faire(self, action) -> None:
         """Annonce l'action, demande confirmation, puis la lance."""
         if action.commande is None:
-            self.voix.parler(f"Je voudrais {action.description}, mais il me manque un outil : "
-                             f"{action.manque}.", style="yellow", brut=True)
+            if action.outil == "application":
+                self.voix.parler(f"Désolée, {action.manque}.", style="yellow", brut=True)
+            else:
+                self.voix.parler(f"Je voudrais {action.description}, mais il me manque un outil : "
+                                 f"{action.manque}.", style="yellow", brut=True)
             return
         if self.outils.faut_confirmer(action):
             if action.critique:

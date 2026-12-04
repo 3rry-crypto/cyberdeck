@@ -106,6 +106,7 @@ ARIA comprend quelques demandes précises, au clavier ou au micro :
 | « baisse le son », « monte le son de 20 », « volume 40 », « coupe le son », « remets le son » | règle le son (`wpctl`, sinon `pactl` ou `amixer`) |
 | « luminosité 50 », « baisse la luminosité », « luminosité au minimum » | règle l'écran (par KDE, sinon `brightnessctl`) |
 | « ouvre mes documents » (téléchargements, images, musique, vidéos, bureau, dossier du deck) | ouvre le dossier |
+| « lance firefox », « lance claude », « démarre steam », « lance le navigateur » | lance une application installée (celles du menu de KDE ; `mes applications` pour la liste) |
 | « verrouille l'écran », « éteins l'écran » | verrouille la session, éteint l'écran |
 | « mets l'ordinateur en veille », « redémarre le PC », « éteins l'ordinateur » | veille, redémarrage, arrêt |
 
@@ -126,7 +127,7 @@ Réglages dans `config.json`, section `outils` :
 - `actifs` : `false` pour tout désactiver ;
 - `pas` : de combien monter ou baisser (10 %) ;
 - `sans_confirmation` : outils à lancer sans demander, par exemple `["volume", "luminosite"]`
-  (possibles : `volume`, `luminosite`, `dossier`, `verrouiller`, `ecran`, `veille`).
+  (possibles : `volume`, `luminosite`, `dossier`, `application`, `verrouiller`, `ecran`, `veille`).
   Éteindre et redémarrer demandent **toujours** confirmation.
 
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
@@ -210,6 +211,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.12** : lancer les applications installées (fiches .desktop du menu KDE), avec confirmation ;
+  commande « mes applications ».
 - **v0.11.1** : luminosité par systemd-logind (sans droits spéciaux), « quel est mon nom ? »
   répondu directement, le journal ne note plus les échanges sans intérêt.
 - **v0.11** : oublier un souvenir précis, prononciation du nom, ARIA ne confond plus « tu » et

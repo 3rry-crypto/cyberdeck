@@ -16,12 +16,16 @@ Ce module ne fait aucun affichage : il renvoie une Action (ce qu'il faudrait fai
 et aria.py se charge de demander la confirmation puis d'appeler executer().
 """
 
+import configparser
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import Callable
+
+from aria_core import normaliser
 from pathlib import Path
 
 DOSSIER_DECK = Path(__file__).resolve().parent
@@ -403,6 +407,114 @@ def _alimentation(phrase: str) -> Action | None:
     return None
 
 
+# ---------------------------------------------------------------- les applications installées
+
+# Chaque application installée a une fiche « .desktop » (celle qu'utilise le menu de KDE) :
+# son nom, son nom en français, sa description et la commande pour la lancer.
+# ARIA ne lance QUE des applications qui ont une fiche : jamais une commande inventée.
+
+def _dossiers_applications() -> list[Path]:
+    maison = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    systeme = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    dossiers = [maison] + [Path(d) for d in systeme.split(":") if d]
+    dossiers += [maison / "flatpak/exports/share", Path("/var/lib/flatpak/exports/share")]
+    resultat = [d / "applications" for d in dossiers]
+    resultat.append(Path("/var/lib/snapd/desktop/applications"))
+    return list(dict.fromkeys(resultat))
+
+
+@dataclass
+class Application:
+    nom: str             # « Firefox », ou le nom français s'il existe
+    description: str     # « Navigateur web »
+    fiche: Path
+    mots: set[str]       # tous les noms possibles, normalisés : {"firefox", "firefox web browser"…}
+    exec_: str
+
+
+def lister_applications() -> list[Application]:
+    """Toutes les applications visibles dans le menu, sans doublon (une fiche de ~/.local
+    remplace celle du système qui porte le même nom de fichier)."""
+    vues: dict[str, Application] = {}
+    for dossier in _dossiers_applications():
+        try:
+            fiches = sorted(dossier.rglob("*.desktop"))
+        except OSError:
+            continue
+        for fiche in fiches:
+            identifiant = fiche.name
+            if identifiant in vues:
+                continue
+            lecteur = configparser.RawConfigParser(interpolation=None, strict=False)
+            lecteur.optionxform = str  # garder « Name[fr] » tel quel
+            try:
+                lecteur.read(fiche, encoding="utf-8")
+                e = lecteur["Desktop Entry"]
+            except (configparser.Error, KeyError, OSError, UnicodeDecodeError):
+                continue
+            if (e.get("Type") != "Application" or e.get("NoDisplay", "").lower() == "true"
+                    or e.get("Hidden", "").lower() == "true" or e.get("Terminal", "").lower() == "true"
+                    or not e.get("Exec")):
+                vues[identifiant] = None  # masquée : elle cache aussi les fiches du même nom
+                continue
+            nom = e.get("Name[fr]") or e.get("Name") or fiche.stem
+            mots = {normaliser(n) for n in (e.get("Name"), e.get("Name[fr]"), fiche.stem.split(".")[-1])
+                    if n}
+            description = e.get("GenericName[fr]") or e.get("Comment[fr]") or e.get("GenericName") or ""
+            vues[identifiant] = Application(nom, description, fiche, mots, e.get("Exec"))
+    return sorted((a for a in vues.values() if a), key=lambda a: normaliser(a.nom))
+
+
+# Mots à enlever autour du nom : « tu peux lancer l'application Firefox stp »
+MOTS_AUTOUR = {"le", "la", "l", "les", "un", "une", "mon", "ma", "mes", "moi", "nous", "stp", "svp",
+               "s", "il", "te", "plait", "application", "appli", "app", "logiciel", "programme",
+               "jeu", "please", "maintenant", "vite", "aria", "tu", "peux", "pourrais", "veux", "bien"}
+VERBES_LANCER = ("lance", "lancer", "lances", "demarre", "demarrer", "demarres", "execute", "executer")
+VERBES_OUVRIR = ("ouvre", "ouvrir", "ouvres")   # « ouvre ton journal » n'est pas une application
+
+
+def cible_a_lancer(phrase: str) -> tuple[str, str]:
+    """« tu peux lancer firefox stp » -> ("lancer", "firefox") ; ("", "") sans verbe de lancement."""
+    mots = phrase.split()
+    for i, mot in enumerate(mots):
+        if mot in VERBES_LANCER or mot in VERBES_OUVRIR:
+            reste = [m for m in mots[i + 1:] if m not in MOTS_AUTOUR]
+            return mot, " ".join(reste)
+    return "", ""
+
+
+def trouver_application(cible: str, applications: list[Application]) -> list[Application]:
+    """Les applications qui correspondent, les meilleures d'abord :
+    nom exact > nom qui commence par la cible > un mot du nom > la description."""
+    if not cible:
+        return []
+    classees = []
+    for a in applications:
+        if cible in a.mots:
+            score = 4
+        elif any(m.startswith(cible) for m in a.mots):
+            score = 3
+        elif any(cible in m.split() for m in a.mots):
+            score = 2
+        elif len(cible) > 3 and cible in normaliser(a.description).split():
+            score = 1
+        else:
+            continue
+        classees.append((score, a))
+    if not classees:
+        return []
+    meilleur = max(s for s, _ in classees)
+    return [a for s, a in sorted(classees, key=lambda x: (-x[0], len(x[1].nom))) if s == meilleur]
+
+
+def commande_application(app: Application) -> list[str]:
+    """gio lance la fiche exactement comme le menu ; sinon, on lit la ligne Exec nous-mêmes."""
+    if shutil.which("gio"):
+        return ["gio", "launch", str(app.fiche)]
+    morceaux = [m for m in shlex.split(app.exec_) if not re.fullmatch(r"%[a-zA-Z]", m)]
+    return [re.sub(r"%[a-zA-Z]", "", m) for m in morceaux]
+
+
 # ---------------------------------------------------------------- l'ensemble
 
 class Outils:
@@ -411,6 +523,33 @@ class Outils:
         self.pas = int(reglages.get("pas", 10))
         # Outils qu'on accepte de lancer sans demander (ex. ["volume"]). Jamais éteindre/redémarrer.
         self.sans_confirmation = set(reglages.get("sans_confirmation", []))
+        self.programmes_config: set[str] = set()   # gérés par la commande « lancer » de config.json
+        self._applications: list[Application] | None = None
+
+    def applications(self, relire: bool = False) -> list[Application]:
+        if self._applications is None or relire:
+            self._applications = lister_applications()
+        return self._applications
+
+    def _application(self, phrase: str) -> Action | None:
+        verbe, cible = cible_a_lancer(phrase)
+        if not cible or cible in self.programmes_config or cible.isdigit():
+            return None   # « lance le moniteur », « lance 2 » : les programmes de config.json
+        trouvees = trouver_application(cible, self.applications())
+        if not trouvees:   # installée depuis le démarrage d'ARIA ?
+            trouvees = trouver_application(cible, self.applications(relire=True))
+        if not trouvees:
+            if verbe in VERBES_OUVRIR:
+                return None   # « ouvre ton journal » : pas une application, on laisse les commandes
+            return Action("application", f"lancer « {cible} »", None,
+                          manque=f"je ne trouve aucune application « {cible} » installée "
+                                 "(dis « mes applications » pour voir la liste)")
+        app = trouvees[0]
+        autres = ""
+        if len(trouvees) > 1:
+            autres = f" ; j'ai aussi trouvé : {', '.join(a.nom for a in trouvees[1:4])}"
+        description = f"lancer {app.nom}" + (f" ({app.description})" if app.description else "") + autres
+        return Action("application", description, commande_application(app), detache=True)
 
     def comprendre(self, phrase: str) -> Action | None:
         """phrase : déjà normalisée (minuscules, sans accents). None si ce n'est pas une action."""
@@ -420,7 +559,7 @@ class Outils:
             return None  # « comment baisser le son ? » : une question, pas un ordre
         for lire in (lambda p: _alimentation(p), lambda p: _ecran(p),
                      lambda p: _volume(p, self.pas), lambda p: _luminosite(p, self.pas),
-                     lambda p: _dossier(p)):
+                     lambda p: _dossier(p), lambda p: self._application(p)):
             action = lire(phrase)
             if action:
                 return action
