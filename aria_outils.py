@@ -749,19 +749,56 @@ def _lecteurs_mpris() -> list[str]:
     return en_lecture + [l for l in lecteurs if l not in en_lecture]
 
 
+def _playerctl(*args: str) -> subprocess.CompletedProcess | None:
+    try:
+        return subprocess.run(["playerctl", *args], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def lecteurs_ouverts() -> list[dict]:
+    """Tous les lecteurs (playerctl -a), celui qui JOUE en premier, puis ceux en pause.
+    Sans ça, playerctl interroge le premier lecteur venu : un vieil onglet YouTube,
+    Elisa en pause… et ARIA annonce le mauvais morceau."""
+    r = _playerctl("-a", "metadata", "--format",
+                   "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{playerInstance}}")
+    if r is None or r.returncode != 0:
+        return []
+    lecteurs = []
+    for ligne in r.stdout.splitlines():
+        morceaux = (ligne.split("\t") + [""] * 5)[:5]
+        nom, etat, artiste, titre, instance = morceaux
+        lecteurs.append({"nom": nom, "etat": etat, "artiste": artiste, "titre": titre,
+                         "instance": instance or nom})
+    ordre = {"Playing": 0, "Paused": 1}
+    return sorted(lecteurs, key=lambda l: ordre.get(l["etat"], 2))
+
+
+_mis_en_pause: list[str] = []   # les lecteurs qu'ARIA a mis en pause (pour « reprends »)
+
+
 def piloter_musique(ordre: str) -> str | None:
     if shutil.which("playerctl"):
         commande = {"pause": "pause", "lecture": "play", "suivant": "next", "precedent": "previous"}[ordre]
-        try:
-            r = subprocess.run(["playerctl", commande], stdin=subprocess.DEVNULL, capture_output=True,
-                               text=True, timeout=5)
-        except (OSError, subprocess.SubprocessError) as e:
-            return str(e)
-        if r.returncode == 0:
-            return None
-        if "no players" in (r.stderr + r.stdout).lower():
+        lecteurs = lecteurs_ouverts()
+        if not lecteurs:
             return "aucun lecteur de musique n'est ouvert"
-        return (r.stderr or r.stdout).strip() or "playerctl a échoué"
+        if ordre == "pause":
+            _mis_en_pause[:] = [l["instance"] for l in lecteurs if l["etat"] == "Playing"]
+            r = _playerctl("-a", "pause")          # pause : tous ceux qui jouent
+        elif ordre == "lecture":
+            # reprendre ceux qu'ARIA a mis en pause ; sinon le premier en pause
+            ouverts = {l["instance"] for l in lecteurs}
+            cibles = [i for i in _mis_en_pause if i in ouverts] or \
+                [next((l for l in lecteurs if l["etat"] == "Paused"), lecteurs[0])["instance"]]
+            for instance in cibles:
+                r = _playerctl("-p", instance, "play")
+        else:
+            r = _playerctl("-p", lecteurs[0]["instance"], commande)   # celui qui joue
+        if r is None:
+            return "playerctl ne répond pas"
+        return None if r.returncode == 0 else ((r.stderr or r.stdout).strip() or "playerctl a échoué")
     lecteurs = _lecteurs_mpris()
     if not lecteurs:
         return "aucun lecteur de musique n'est ouvert"
@@ -771,19 +808,24 @@ def piloter_musique(ordre: str) -> str | None:
     return None
 
 
+NOMS_LECTEURS = {"firefox": "Firefox", "chromium": "Chromium", "chrome": "Chrome", "spotify": "Spotify",
+                 "vlc": "VLC", "elisa": "Elisa", "kdeconnect": "ton téléphone", "brave": "Brave"}
+
+
 def ce_qui_joue() -> str:
     if not shutil.which("playerctl"):
         return "Pour savoir ce qui joue, il me faut playerctl : sudo apt install playerctl."
-    try:
-        r = subprocess.run(["playerctl", "metadata", "--format", "{{artist}}|{{title}}|{{status}}"],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return "Je n'arrive pas à interroger le lecteur."
-    if r.returncode != 0 or not r.stdout.strip():
+    lecteurs = lecteurs_ouverts()
+    if not lecteurs:
         return "Aucun lecteur de musique n'est ouvert."
-    artiste, titre, etat = (r.stdout.strip().split("|") + ["", "", ""])[:3]
-    quoi = f"« {titre} »" + (f" de {artiste}" if artiste else "") if titre else "un morceau sans titre"
-    return f"{'En ce moment' if etat == 'Playing' else 'En pause'} : {quoi}."
+    l = lecteurs[0]
+    titre, artiste = l["titre"].strip(), l["artiste"].strip()
+    if titre and artiste and titre.lower().startswith(artiste.lower()):
+        artiste = ""   # YouTube : le titre contient souvent déjà « Artiste - Titre »
+    quoi = (f"« {titre} »" + (f" de {artiste}" if artiste else "")) if titre else "un morceau sans titre"
+    ou = NOMS_LECTEURS.get(l["nom"].split(".")[0].lower(), l["nom"])
+    debut = "En ce moment" if l["etat"] == "Playing" else "En pause"
+    return f"{debut}, dans {ou} : {quoi}."
 
 
 # ---------------------------------------------------------------- l'ensemble
