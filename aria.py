@@ -791,7 +791,8 @@ class Aria:
             return
         self.voix.parler(f"Je prononce ton nom comme ça : {nom}.", brut=True)
         self.voix.parler("Si ce n'est pas bon, dis-moi « mon nom se prononce », suivi de la bonne "
-                         "façon de l'écrire pour qu'il sonne juste (par exemple : Djéri).", style="dim")
+                         "façon de l'écrire, À LA FRANÇAISE, pour qu'il sonne juste (par exemple : Jéri "
+                         "ou Djéri ; pas « Jerry », que ma voix lit comme de l'anglais).", style="dim")
 
     # ---------------- oublier un souvenir précis ----------------
 

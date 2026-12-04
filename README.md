@@ -171,8 +171,9 @@ le terminal reste ouvert. Au démarrage, ARIA attend jusqu'à 20 s qu'Ollama soi
 
 ### Prononciation de ton nom
 
-Un pseudo comme « j3rry » est lu « Jerry » (les chiffres deviennent des lettres). Pour une autre
-prononciation : `mon nom se prononce Djéri` (écris-le comme il doit sonner). `prononce mon nom`
+Un pseudo comme « j3rry » est lu « Jéri » (les chiffres deviennent des lettres, puis le mot est
+écrit à la française). Pour une autre prononciation : `mon nom se prononce Djéri`. Écris-le **à la
+française** : « Jerry » est lu comme de l'anglais, avec un r que la voix française ne sait pas dire. `prononce mon nom`
 pour l'entendre. Le nom affiché à l'écran ne change pas.
 
 ### Mémoire intelligente

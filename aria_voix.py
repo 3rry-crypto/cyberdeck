@@ -46,11 +46,23 @@ REMPLACEMENTS = [
 LEET = str.maketrans("0134578", "oieastb")
 
 
+def franciser(mot: str) -> str:
+    """Écrit un mot « à la française » pour que la voix (française) le lise bien.
+    « Jerry » est reconnu comme de l'anglais et lu avec un r anglais que la voix ne sait pas
+    dire (elle bafouille « Djé ») ; « Jéri » est lu avec un vrai r français.
+    jerry -> jery (lettres doublées) -> jeri (y final) -> Jéri (e devant consonne + voyelle)."""
+    m = mot.lower()
+    m = re.sub(r"([bcdfghjklmnpqrstvwxz])\1", r"\1", m)      # rr -> r, ll -> l…
+    m = re.sub(r"y$", "i", m)                                # jery -> jeri
+    m = re.sub(r"e(?=[bcdfgjklmnpqrstvz][aeiouy])", "é", m)   # jeri -> jéri
+    return m.capitalize()
+
+
 def prononciation_devinee(nom: str) -> str:
-    """« j3rry » -> « jerry » : un pseudo avec des chiffres à la place des lettres.
-    Un nom sans chiffre (ou fait que de chiffres) est rendu tel quel."""
+    """« j3rry » -> « Jéri » : un pseudo avec des chiffres à la place des lettres,
+    réécrit à la française. Un nom sans chiffre (ou fait que de chiffres) est rendu tel quel."""
     if any(c.isdigit() for c in nom) and any(c.isalpha() for c in nom):
-        return nom.translate(LEET).capitalize()
+        return franciser(nom.translate(LEET))
     return nom
 
 
