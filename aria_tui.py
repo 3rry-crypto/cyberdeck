@@ -477,7 +477,21 @@ def main() -> None:
     aria_core.utiliser_venv()   # Python de .venv/ (Piper, Whisper) s'il existe
     if not aria_core.verrouiller_instance():   # avant d'ouvrir l'interface
         raise SystemExit(aria_core.MESSAGE_DEJA_LANCEE)
+    demarrer_suivi_ressources()
     AriaApp().run()
+
+
+def demarrer_suivi_ressources() -> None:
+    """Depuis Python 3.14, Whisper (via sa barre de progression tqdm) démarre un petit
+    processus de « suivi des ressources » de multiprocessing. Celui-ci reçoit le numéro de
+    la sortie d'erreur… que Textual remplace par -1 pendant que l'interface tourne :
+    d'où l'erreur « bad value(s) in fds_to_keep » à l'écoute. On le démarre donc AVANT
+    d'ouvrir l'interface, tant que la vraie sortie d'erreur est en place."""
+    try:
+        from multiprocessing import resource_tracker
+        resource_tracker.ensure_running()
+    except Exception:
+        pass  # sans lui, seule l'écoute pourrait coincer : ARIA démarre quand même
 
 
 if __name__ == "__main__":
