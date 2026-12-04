@@ -197,6 +197,19 @@ HALLUCINATIONS = ("sous-titres", "sous-titrage", "amara.org", "merci d'avoir reg
 FREQUENCE = 16000          # Whisper travaille en 16 kHz, mono
 BLOC = FREQUENCE // 10     # on analyse le son par blocs de 0,1 s
 
+# Comment demander du son brut 16 bits / 16 kHz / mono à chaque enregistreur :
+#   arecord : ALSA, le plus courant ;
+#   parec   : passe par le serveur de son de KDE (PipeWire/PulseAudio), utilise le micro
+#             choisi dans Paramètres système › Son (paquet pulseaudio-utils).
+OPTIONS_ENREGISTREUR = {
+    "arecord": ["-q", "-t", "raw", "-f", "S16_LE", "-r", str(FREQUENCE), "-c", "1"],
+    "parec": ["--raw", "--format=s16le", f"--rate={FREQUENCE}", "--channels=1"],
+}
+
+
+def commande_enregistreur(nom: str) -> list[str]:
+    return [nom, *OPTIONS_ENREGISTREUR.get(nom, OPTIONS_ENREGISTREUR["arecord"])]
+
 
 def volume(bloc: bytes) -> float:
     """Volume moyen (RMS) d'un bloc de son 16 bits."""
@@ -215,6 +228,8 @@ class Ecoute:
         self.attente_max = reglages.get("attente_parole", 6)    # si tu ne dis rien
         self._whisper = None
         self.probleme: str | None = "pas encore chargée"
+        self.dernier_max = 0.0     # volume le plus fort de la dernière écoute (diagnostic)
+        self.dernier_seuil = 0.0
         self._chargement = None
 
     # -- chargement en arrière-plan (Whisper met quelques secondes) -------------
@@ -250,16 +265,22 @@ class Ecoute:
 
     # -- enregistrement ---------------------------------------------------------
     def enregistrer(self) -> bytes | None:
-        """Enregistre jusqu'à un silence. None si personne n'a parlé."""
-        p = subprocess.Popen([self.enregistreur, "-q", "-t", "raw", "-f", "S16_LE",
-                              "-r", str(FREQUENCE), "-c", "1"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        """Enregistre jusqu'à un silence. None si personne n'a parlé.
+        Lève RuntimeError si le micro n'envoie aucun son (avec le message de l'enregistreur)."""
+        p = subprocess.Popen(commande_enregistreur(self.enregistreur),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         son = bytearray()
+        self.dernier_max = 0.0
         try:
             # Bruit de fond de la pièce = le moment le PLUS CALME entendu jusqu'ici.
             # (Une moyenne serait faussée si tu commences à parler tout de suite après F5 :
             # ta voix compterait comme du « bruit » et le seuil deviendrait trop haut.)
             premiers = [p.stdout.read(BLOC * 2) for _ in range(3)]
+            if not any(premiers):
+                p.kill()
+                erreur = p.stderr.read().decode(errors="replace").strip().splitlines()
+                raise RuntimeError(f"le micro n'envoie aucun son ({self.enregistreur} : "
+                                   f"{erreur[-1] if erreur else 'pas de message'})")
             plancher = min(volume(b) for b in premiers)
             son += b"".join(premiers)
             debut = time.time()
@@ -274,6 +295,8 @@ class Ecoute:
                 v = volume(bloc)
                 plancher = min(plancher, v) if v > 0 else plancher
                 seuil = max(400.0, 3 * plancher)
+                self.dernier_max = max(self.dernier_max, v)
+                self.dernier_seuil = seuil
                 if v > seuil:
                     parle = True
                     dernier_son = maintenant

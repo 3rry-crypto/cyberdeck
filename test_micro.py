@@ -16,20 +16,22 @@ import sys
 import time
 from pathlib import Path
 
-from aria_voix import BLOC, FREQUENCE, volume
+from aria_voix import BLOC, commande_enregistreur, volume
 
 config = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
-enregistreur = config.get("voix", {}).get("enregistreur", "arecord")
+enregistreur = sys.argv[1] if len(sys.argv) > 1 else config.get("voix", {}).get("enregistreur", "arecord")
 
 if shutil.which(enregistreur) is None:
-    sys.exit(f"✘ « {enregistreur} » est introuvable : sudo apt install alsa-utils")
+    paquet = "pulseaudio-utils" if enregistreur == "parec" else "alsa-utils"
+    sys.exit(f"✘ « {enregistreur} » est introuvable : sudo apt install {paquet}")
 
-print("Micros détectés (arecord -l) :")
-subprocess.run(["arecord", "-l"])
+print(f"Enregistreur testé : {enregistreur}   (autre essai : python3 test_micro.py parec)\n")
+if shutil.which("arecord"):
+    print("Micros détectés (arecord -l) :")
+    subprocess.run(["arecord", "-l"])
 print("\nTais-toi 1 seconde… puis parle normalement.\n")
 
-p = subprocess.Popen([enregistreur, "-t", "raw", "-f", "S16_LE", "-r", str(FREQUENCE), "-c", "1"],
-                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+p = subprocess.Popen(commande_enregistreur(enregistreur), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 try:
     fond = []
     for _ in range(10):
@@ -55,10 +57,12 @@ try:
         repere = "◆ voix" if v > seuil else ""
         print(f"\r{v:7.0f} |{'█' * largeur:<60}| {repere:<7}", end="", flush=True)
     print(f"\n\nVolume le plus fort : {maxi:.0f} (seuil : {seuil:.0f})")
+    autre = "parec" if enregistreur == "arecord" else "arecord"
     if maxi < 50:
         print("✘ Le micro ne capte quasiment rien : il est coupé, ou ce n'est pas le bon micro.")
         print("  → Paramètres système KDE › Son › Périphériques d'entrée : choisis le bon micro,")
         print("    vérifie qu'il n'est pas en sourdine et monte son volume.")
+        print(f"  → Essaie aussi l'autre enregistreur : python3 test_micro.py {autre}")
     elif maxi < seuil:
         print("✘ Ta voix ne dépasse pas le seuil : monte le volume du micro dans les réglages KDE,")
         print("  ou rapproche-toi du micro.")

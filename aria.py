@@ -786,7 +786,10 @@ class Aria:
                                 "[dim](un silence termine, Ctrl+C pour annuler)[/]", spinner="dots"):
                 son = self.ecoute.enregistrer()
             if not son:
-                self.voix.parler("Je n'ai rien entendu.", style="dim")
+                e = self.ecoute
+                self.voix.parler(f"Je n'ai rien entendu (volume le plus fort : {e.dernier_max:.0f}, "
+                                 f"il faut dépasser {e.dernier_seuil:.0f}). "
+                                 "Pour tester ton micro : .venv/bin/python test_micro.py", style="dim", brut=True)
                 return
             with console.status("[cyan]✎ Je transcris…[/]", spinner="dots"):
                 texte = self.ecoute.transcrire(son)

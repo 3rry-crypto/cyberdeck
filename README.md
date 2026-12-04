@@ -76,6 +76,11 @@ Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix
 `vitesse_parole` (1.2 = plus lent), `modele_whisper` (`base` = plus rapide, `small` =
 plus précis), `silence_fin` (secondes), `attente_parole`, `lecteur` / `enregistreur`.
 
+**Le micro ne marche pas ?** `.venv/bin/python test_micro.py` affiche le volume en direct et
+dit quoi régler. Si `arecord` ne capte rien, essaie `parec` (le micro choisi dans les réglages
+son de KDE) : `.venv/bin/python test_micro.py parec`, et s'il marche, mets
+`"enregistreur": "parec"` dans `config.json` (paquet `pulseaudio-utils`).
+
 Autres voix françaises : `fr_FR-upmc-medium`, `fr_FR-tom-medium`, `fr_FR-gilles-low`…
 (`./installer_voix.sh fr_FR-upmc-medium`, puis changer `voix_piper`).
 Pour tout désinstaller : `rm -rf .venv ~/.local/share/cyberdeck/voix`.
