@@ -26,7 +26,7 @@ import ssl
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from email import policy
 from email.utils import parseaddr
 from html.parser import HTMLParser
@@ -149,7 +149,8 @@ def connexion(compte: dict, mdp: str | None = None) -> imaplib.IMAP4:
         imap.logout()
     except (OSError, imaplib.IMAP4.error):
         pass
-    raise ErreurMail(f"{compte['nom']} : connexion refusée, mot de passe incorrect ? ({erreur})")
+    raise ErreurMail(f"{compte['nom']} : connexion refusée ({erreur}). Le mot de passe d'application a "
+                     "peut-être été supprimé ou changé : crées-en un nouveau et relance configurer_mail.py")
 
 
 def _fermer(imap: imaplib.IMAP4) -> None:
@@ -177,13 +178,24 @@ def _resume_entete(compte: dict, uid: str, brut: bytes) -> dict:
             "sujet": _entete(msg.get("Subject", "")) or "(sans sujet)", "date": date}
 
 
-def non_lus(compte: dict, maxi: int = 20) -> tuple[int, list[dict]]:
-    """(nombre total de non-lus, les `maxi` plus récents). Ne marque rien comme lu."""
+MOIS_IMAP = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def non_lus(compte: dict, maxi: int = 20) -> tuple[int, int, list[dict]]:
+    """(nombre total de non-lus, non-lus des 7 derniers jours, les `maxi` plus récents).
+    Ne marque rien comme lu."""
     imap = connexion(compte)
     try:
         imap.select("INBOX", readonly=True)
         _, donnees = imap.uid("search", None, "UNSEEN")
         uids = (donnees[0] or b"").split()
+        il_y_a = datetime.now() - timedelta(days=7)
+        depuis = f"{il_y_a.day}-{MOIS_IMAP[il_y_a.month - 1]}-{il_y_a.year}"
+        try:
+            _, donnees = imap.uid("search", None, "UNSEEN", "SINCE", depuis)
+            semaine = len((donnees[0] or b"").split())
+        except imaplib.IMAP4.error:
+            semaine = len(uids)
         mails = []
         for uid in uids[-maxi:]:
             _, reponse = imap.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
@@ -191,7 +203,7 @@ def non_lus(compte: dict, maxi: int = 20) -> tuple[int, list[dict]]:
                 if isinstance(partie, tuple):
                     mails.append(_resume_entete(compte, uid.decode(), partie[1]))
                     break
-        return len(uids), mails
+        return len(uids), semaine, mails
     except (OSError, imaplib.IMAP4.error) as e:
         raise ErreurMail(f"{compte['nom']} : {e}") from e
     finally:
@@ -277,17 +289,19 @@ def compte_par_adresse(adresse: str) -> dict | None:
     return next((c for c in charger_comptes() if c["adresse"] == adresse), None)
 
 
-def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dict[str, int], list[str]]:
-    """Tous les comptes en parallèle -> (mails du plus récent au plus ancien, total par compte, erreurs)."""
+def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dict[str, int], list[str], dict[str, int]]:
+    """Tous les comptes en parallèle -> (mails du plus récent au plus ancien, total par compte,
+    erreurs, non-lus de la semaine par compte)."""
     comptes = charger_comptes() if comptes is None else comptes
-    mails, totaux, erreurs = [], {}, []
+    mails, totaux, erreurs, semaine = [], {}, [], {}
     verrou = threading.Lock()
 
     def un(compte):
         try:
-            total, liste = non_lus(compte)
+            total, recents, liste = non_lus(compte)
             with verrou:
                 totaux[compte["nom"]] = total
+                semaine[compte["nom"]] = recents
                 mails.extend(liste)
         except (ErreurMail, socket.timeout, OSError) as e:
             with verrou:
@@ -299,7 +313,7 @@ def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dic
     for f in fils:
         f.join(40)
     mails.sort(key=lambda m: m["date"] or datetime.min, reverse=True)
-    return mails, totaux, erreurs
+    return mails, totaux, erreurs, semaine
 
 
 # ---------------------------------------------------------------- la veille
@@ -329,7 +343,7 @@ class VeilleMail:
 
     def _verifier(self) -> None:
         try:
-            mails, totaux, erreurs = tous_les_non_lus()
+            mails, totaux, erreurs, semaine = tous_les_non_lus()
             if erreurs and not totaux:
                 return   # pas d'internet, ou aucun compte joignable : on réessaiera plus tard
             cles = {(m["adresse_compte"], m["uid"]) for m in mails}
@@ -337,12 +351,13 @@ class VeilleMail:
                 premier = self.vus is None
                 nouveaux = [] if premier else [m for m in mails if (m["adresse_compte"], m["uid"]) not in self.vus]
                 self.vus = cles | (self.vus or set())
-                self.total = sum(totaux.values())
+                self.total = sum(semaine.values())   # on compte les non-lus de la semaine
                 if not self.annoncer:
                     return
                 if premier and self.total:
                     self._annonces.append(f"Tu as {self.total} mail{'s' if self.total > 1 else ''} non "
-                                          f"lu{'s' if self.total > 1 else ''}. Dis « mes mails » pour les voir.")
+                                          f"lu{'s' if self.total > 1 else ''} cette semaine. "
+                                          "Dis « mes mails » pour les voir.")
                 for m in nouveaux[:3]:
                     self._annonces.append(f"Nouveau mail de {m['de']} : « {m['sujet']} ».")
                 if len(nouveaux) > 3:
@@ -363,6 +378,6 @@ class VeilleMail:
     def points(self, _c: dict) -> list[dict]:
         if self.active and self.total:
             return [{"cle": "mail", "niveau": "info",
-                     "titre": f"{self.total} mail{'s' if self.total > 1 else ''} non lu{'s' if self.total > 1 else ''}",
+                     "titre": f"{self.total} mail{'s' if self.total > 1 else ''} non lu{'s' if self.total > 1 else ''} (7 jours)",
                      "conseil": "« mes mails » pour les voir."}]
         return []

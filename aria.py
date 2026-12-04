@@ -908,21 +908,22 @@ class Aria:
             self.voix.parler("Je n'ai encore aucune boîte mail. Dis « configure mes mails » pour en ajouter une.")
             return None
         with console.status("[cyan]✉ Je relève le courrier…[/]", spinner="dots"):
-            mails, totaux, erreurs = aria_mail.tous_les_non_lus()
+            mails, totaux, erreurs, semaine = aria_mail.tous_les_non_lus()
         for erreur in erreurs:
             console.print(Text("⚠ " + erreur, style="yellow"))
         self.derniers_mails = mails
         self.mail_courant = 0
         self.veille_mail.marquer_vus(mails)
-        self.veille_mail.total = sum(totaux.values())
-        return mails, totaux, erreurs
+        self.veille_mail.total = sum(semaine.values())
+        return mails, totaux, erreurs, semaine
 
     def cmd_mails(self, _phrase: str) -> None:
         releve = self.relever_mails()
         if releve is None:
             return
-        mails, totaux, erreurs = releve
+        mails, totaux, erreurs, semaine = releve
         total = sum(totaux.values())
+        recents = sum(semaine.values())
         if not total:
             if totaux:
                 self.voix.parler("Aucun mail non lu. Ta boîte est à jour." if len(totaux) == 1
@@ -942,7 +943,9 @@ class Aria:
         console.print(t)
         detail = ", ".join(f"{n} sur {nom}" for nom, n in totaux.items() if n) if len(totaux) > 1 else ""
         texte = f"Tu as {total} mail{'s' if total > 1 else ''} non lu{'s' if total > 1 else ''}"
-        texte += f" : {detail}." if detail else "."
+        if recents < total:
+            texte += f", dont {recents} cette semaine"
+        texte += f" ({detail})." if detail else "."
         texte += f" Le plus récent vient de {mails[0]['de']} : « {mails[0]['sujet']} »."
         texte += " Dis « lis le 1 » ou « résume le 2 »." if len(mails) > 1 else " Dis « lis-le » ou « résume-le »."
         self.voix.parler(texte, brut=True)

@@ -285,6 +285,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.17.1** : on compte surtout les non-lus de la semaine ; message plus clair quand le mot de passe est refusé.
 - **v0.17** : lecteur d'e-mails en lecture seule (Gmail, iCloud, Proton Bridge) : liste, lecture, résumé local, annonce des nouveaux.
 - **v0.16** : la météo (Open-Meteo, conseils, bulletin du matin) et la santé / l'historique de la batterie.
 - **v0.15** : le bilan surveillé (encart BILAN, F7) : batterie par paliers avec conseils, mémoire, processeur, disque, température.
