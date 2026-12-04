@@ -44,7 +44,8 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
 from aria_outils import Outils, est_oui
-from aria_voix import DecoupeurPhrases, Ecoute, Parole, contexte_ecoute, prononciation_devinee
+from aria_voix import (DecoupeurPhrases, Ecoute, Parole, contexte_ecoute, franciser,
+                       prononciation_devinee)
 from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
@@ -759,7 +760,12 @@ class Aria:
 
     def prononciation_nom(self) -> str:
         nom = self.memoire.get("utilisateur") or "opérateur"
-        return self.memoire.get("prononciation") or prononciation_devinee(nom)
+        choisie = self.memoire.get("prononciation")
+        if choisie and choisie.lower().endswith("y"):
+            # « Jerry », « Tony »… : lus comme de l'anglais, avec un r que la voix française
+            # ne sait pas dire (elle bafouille « Djé »). On les réécrit : Jerry -> Jéri.
+            choisie = franciser(choisie)
+        return choisie or prononciation_devinee(nom)
 
     def appliquer_prononciation(self) -> None:
         """La voix dit « Jerry » quand elle lit « j3rry » (le texte à l'écran ne change pas)."""
