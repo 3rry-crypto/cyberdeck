@@ -30,7 +30,8 @@ except ImportError:
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Footer, Header, Input, RichLog, Static
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Header, Input, RichLog, Static
 
 import aria
 import aria_core
@@ -164,14 +165,74 @@ class AriaTUI(aria.Aria):
         # htop, nano… ont besoin du vrai terminal : on suspend l'interface le temps qu'ils tournent.
         self.app.depuis_moteur(self.app.lancer_suspendu, commande)
 
+    navigateur_mails = True
+
     def cmd_effacer(self, _phrase: str) -> None:
         aria.console.clear()
+
+    def cmd_mails(self, phrase: str) -> None:
+        super().cmd_mails(phrase)
+        if self.app.ouvrir_mails_apres:   # on avait appuyé sur F8 avant d'avoir la liste
+            self.app.ouvrir_mails_apres = False
+            if self.derniers_mails:
+                self.app.depuis_moteur(self.app.action_parcourir_mails)
 
     def verifier_transcription(self, texte: str) -> str:
         """Le texte compris est placé dans la zone de saisie : on le corrige, puis Entrée."""
         self.app.depuis_moteur(self.app.preremplir, texte)
         return aria.console.input("✎ Voilà ce que j'ai compris, dans la zone de saisie : "
                                   "corrige si besoin, puis Entrée (Échap pour annuler).").strip()
+
+
+# --------------------------------------------------------------------------
+# Le navigateur de mails (F8) : flèches, Entrée pour lire, R pour résumer
+# --------------------------------------------------------------------------
+
+class EcranMails(ModalScreen):
+    CSS = """
+    EcranMails { align: center middle; background: #070b12 70%; }
+    #boite-mails { width: 92%; height: 85%; border: round #3ee6ff; border-title-color: #3ee6ff;
+                   background: #070b12; padding: 0 1; }
+    #liste-mails { height: 1fr; background: #070b12; }
+    #aide-mails { height: 1; color: #c792ea; }
+    """
+    BINDINGS = [Binding("escape", "fermer", "Fermer"), Binding("r", "resumer", "Résumer"),
+                Binding("l", "lire", "Lire")]
+
+    def __init__(self, mails: list[dict], quand, position: int, ouverts: set):
+        super().__init__()
+        self.mails, self.quand, self.position, self.ouverts = mails, quand, position, ouverts
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="boite-mails") as boite:
+            boite.border_title = f"✉ MAILS NON LUS ({len(self.mails)})"
+            yield DataTable(id="liste-mails", cursor_type="row", zebra_stripes=True)
+            yield Static("↑ ↓ choisir · Entrée lire · R résumer · Échap fermer   "
+                         "(✓ = déjà ouvert ici ; rien n'est marqué comme lu dans ta messagerie)",
+                         id="aide-mails")
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns("n°", "", "Boîte", "De", "Sujet", "Reçu")
+        for i, m in enumerate(self.mails, 1):
+            vu = "✓" if (m["adresse_compte"], m["uid"]) in self.ouverts else ""
+            table.add_row(str(i), vu, m["compte"], Text(m["de"][:26]), Text(m["sujet"][:70]),
+                          self.quand(m["date"]))
+        table.move_cursor(row=min(self.position, len(self.mails) - 1))
+        table.focus()
+
+    @on(DataTable.RowSelected)
+    def ligne_choisie(self, event: DataTable.RowSelected) -> None:
+        self.dismiss(("lire", event.cursor_row))
+
+    def action_lire(self) -> None:
+        self.dismiss(("lire", self.query_one(DataTable).cursor_row))
+
+    def action_resumer(self) -> None:
+        self.dismiss(("resumer", self.query_one(DataTable).cursor_row))
+
+    def action_fermer(self) -> None:
+        self.dismiss(None)
 
 
 # --------------------------------------------------------------------------
@@ -233,6 +294,7 @@ class AriaApp(App):
     }
     #programmes Button:hover { background: #1e6f86; color: #ffffff; }
     #cmd-mes-applications { background: #10202a; color: #9ad7a8; }
+    #parcourir-mails { background: #10202a; color: #82aaff; }
     #raccourcis { height: auto; margin: 1 0; }
     #ecouter { width: 1fr; height: 1; border: none; margin: 0 0 1 0;
         background: #0d2a1a; color: #7fe07f; text-style: bold; }
@@ -253,6 +315,7 @@ class AriaApp(App):
         Binding("f3", "commande('journal')", "Journal"),
         Binding("f4", "commande('mes applications')", "Applications"),
         Binding("f7", "commande('bilan')", "Bilan"),
+        Binding("f8", "parcourir_mails", "Mails"),
     ]
 
     def __init__(self):
@@ -266,6 +329,7 @@ class AriaApp(App):
         self.moteur = AriaTUI(self)
         self.sub_title = self.moteur.config["nom_deck"]
         self.capteurs_en_cours = False
+        self.ouvrir_mails_apres = False
 
     # -- construction de l'écran ------------------------------------------
     def compose(self) -> ComposeResult:
@@ -292,6 +356,8 @@ class AriaApp(App):
                         yield Button(f"{i}. {p['nom']}", id=f"prog-{i}", tooltip=p["description"])
                     yield Button("▦ Mes applications (F4)", id="cmd-mes-applications",
                                  tooltip="Toutes les applications installées que je peux lancer")
+                    yield Button("✉ Mes mails (F8)", id="parcourir-mails",
+                                 tooltip="Parcourir tes mails non lus (lecture seule)")
                     with Horizontal(id="raccourcis"):
                         yield Button("Visite", id="cmd-visite")
                         yield Button("Journal", id="cmd-journal")
@@ -445,10 +511,32 @@ class AriaApp(App):
             self.envoyer(ident[4:].replace("-", " "))   # cmd-mes-applications -> « mes applications »
         elif ident == "ecouter":
             self.action_ecouter()
+        elif ident == "parcourir-mails":
+            self.action_parcourir_mails()
+            return
         self.query_one("#saisie", Input).focus()
 
     def action_commande(self, texte: str) -> None:
         self.envoyer(texte)
+
+    def action_parcourir_mails(self) -> None:
+        moteur = self.moteur
+        if isinstance(self.screen, EcranMails):
+            return
+        if not moteur.derniers_mails:   # pas encore de liste : on relève le courrier, puis on ouvre
+            self.ouvrir_mails_apres = True
+            self.envoyer("mes mails")
+            return
+
+        def choix(resultat) -> None:
+            self.query_one("#saisie", Input).focus()
+            if resultat:
+                genre, i = resultat
+                self.envoyer(f"{'lis' if genre == 'lire' else 'résume'} le {i + 1}")
+
+        position = max(0, getattr(moteur, "mail_courant", 1) - 1)
+        self.push_screen(EcranMails(moteur.derniers_mails, moteur.quand_mail, position,
+                                    getattr(moteur, "mails_ouverts", set())), choix)
 
     def action_passer(self) -> None:
         """Échap : finir la phrase à l'écran d'un coup, et faire taire la voix.

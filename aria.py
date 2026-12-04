@@ -496,7 +496,7 @@ class Aria:
         if self.rappel(sans_nom, original or phrase):
             return
         # 0 bis. « lis le 2 », « résume le premier » juste après « mes mails »
-        if self.mail_par_numero(sans_nom):
+        if self.mail_par_numero(sans_nom) or self.naviguer_mails(sans_nom):
             return
         # 0 bis. Une action sur le deck (son, luminosité, dossiers, écran…) : confirmée.
         action = self.outils.comprendre(sans_nom)
@@ -619,6 +619,8 @@ class Aria:
         t.add_row("configure mes mails", "Ajouter une boîte (Gmail, iCloud, Proton…) — lecture seule")
         t.add_row("mes mails", "Les mails non lus de toutes tes boîtes")
         t.add_row("lis le mail 2, résume le mail 2", "Lire à voix haute, ou résumer (modèle local)")
+        t.add_row("suivants, page 3, lis le suivant", "Parcourir les mails (F8 : avec les flèches)")
+        t.add_row("mes mails icloud", "Une seule boîte")
         t.add_row("ma ville est <ville>", "Pour la météo")
         t.add_row("météo, météo demain, va-t-il pleuvoir ?", "La météo (aussi « météo à Paris »)")
         t.add_row("programmes", "Liste des programmes installés")
@@ -913,15 +915,27 @@ class Aria:
             console.print(Text("⚠ " + erreur, style="yellow"))
         self.derniers_mails = mails
         self.mail_courant = 0
+        self.page_mails = 0
+        self.moment_mails = time.time()
         self.veille_mail.marquer_vus(mails)
         self.veille_mail.total = sum(semaine.values())
         return mails, totaux, erreurs, semaine
 
-    def cmd_mails(self, _phrase: str) -> None:
+    PAGE_MAILS = 10
+
+    def cmd_mails(self, phrase: str) -> None:
         releve = self.relever_mails()
         if releve is None:
             return
         mails, totaux, erreurs, semaine = releve
+        # « mes mails icloud » : une seule boîte
+        filtre = [nom for nom in totaux if contient(phrase, [normaliser(nom)] + normaliser(nom).split()[:1])
+                  and normaliser(nom) not in ("mail",)]
+        if filtre:
+            mails = [m for m in mails if m["compte"] in filtre]
+            totaux = {k: v for k, v in totaux.items() if k in filtre}
+            semaine = {k: v for k, v in semaine.items() if k in filtre}
+            self.derniers_mails = mails
         total = sum(totaux.values())
         recents = sum(semaine.values())
         if not total:
@@ -932,23 +946,84 @@ class Aria:
                 self.voix.parler("Je n'ai pu ouvrir aucune boîte mail : regarde les erreurs ci-dessus.",
                                  style="yellow")
             return
-        t = Table(border_style="cyan", title="✉ Mails non lus")
-        t.add_column("n°", justify="right")
-        t.add_column("Boîte", style="dim")
-        t.add_column("De", style="bold", max_width=24, no_wrap=True)
-        t.add_column("Sujet", max_width=48, no_wrap=True)
-        t.add_column("Reçu", style="dim")
-        for i, m in enumerate(mails[:15], 1):
-            t.add_row(str(i), m["compte"], Text(m["de"]), Text(m["sujet"]), self.quand_mail(m["date"]))
-        console.print(t)
+        self.afficher_page_mails(0)
         detail = ", ".join(f"{n} sur {nom}" for nom, n in totaux.items() if n) if len(totaux) > 1 else ""
         texte = f"Tu as {total} mail{'s' if total > 1 else ''} non lu{'s' if total > 1 else ''}"
         if recents < total:
             texte += f", dont {recents} cette semaine"
         texte += f" ({detail})." if detail else "."
-        texte += f" Le plus récent vient de {mails[0]['de']} : « {mails[0]['sujet']} »."
-        texte += " Dis « lis le 1 » ou « résume le 2 »." if len(mails) > 1 else " Dis « lis-le » ou « résume-le »."
+        if mails:
+            texte += f" Le plus récent vient de {mails[0]['de']} : « {mails[0]['sujet']} »."
+        if len(mails) == 1:
+            texte += " Dis « lis-le » ou « résume-le »."
+        else:
+            texte += " Dis « lis le 1 », « résume le 2 »" + (", ou « suivants » pour la page suivante."
+                                                           if len(mails) > self.PAGE_MAILS else ".")
         self.voix.parler(texte, brut=True)
+
+    def afficher_page_mails(self, page: int) -> bool:
+        """Affiche 10 mails de la liste (numérotés pour « lis le 14 »). Faux si la page n'existe pas."""
+        mails = self.derniers_mails
+        pages = max(1, -(-len(mails) // self.PAGE_MAILS))
+        if not 0 <= page < pages:
+            return False
+        self.page_mails = page
+        debut = page * self.PAGE_MAILS
+        t = Table(border_style="cyan", title=f"✉ Mails non lus · page {page + 1}/{pages}",
+                  caption="« suivants », « précédents », « lis le N », « résume le N »"
+                          + (" · F8 pour parcourir" if self.navigateur_mails else ""))
+        t.add_column("n°", justify="right")
+        t.add_column("Boîte", style="dim")
+        t.add_column("De", style="bold", max_width=24, no_wrap=True)
+        t.add_column("Sujet", max_width=48, no_wrap=True)
+        t.add_column("Reçu", style="dim")
+        for i, m in enumerate(mails[debut:debut + self.PAGE_MAILS], debut + 1):
+            t.add_row(str(i), m["compte"], Text(m["de"]), Text(m["sujet"]), self.quand_mail(m["date"]))
+        console.print(t)
+        return True
+
+    navigateur_mails = False   # l'interface Textual a un vrai navigateur (F8)
+
+    def naviguer_mails(self, phrase: str) -> bool:
+        """« suivants », « page 3 », « lis le suivant »… juste après avoir regardé ses mails."""
+        if not self.derniers_mails or time.time() - getattr(self, "moment_mails", 0) > 900:
+            return False
+        mots = phrase.split()
+        if len(mots) > 4:
+            return False
+        page = getattr(self, "page_mails", 0)
+        if phrase in ("suivants", "mails suivants", "page suivante", "la suite", "les suivants", "suite",
+                      "encore", "la page suivante", "les mails suivants", "plus"):
+            if not self.afficher_page_mails(page + 1):
+                self.voix.parler("C'était la dernière page." if len(self.derniers_mails) < 60 else
+                                 "Je n'en charge pas plus de 60 par boîte : lis-les ou marque-les comme lus "
+                                 "dans ta messagerie pour voir les suivants.")
+            return True
+        if phrase in ("precedents", "mails precedents", "page precedente", "les precedents",
+                      "la page precedente", "les mails precedents"):
+            if not self.afficher_page_mails(page - 1):
+                self.voix.parler("Tu es déjà sur la première page.")
+            return True
+        if mots[0] == "page" and len(mots) == 2 and self.numero_dans(phrase):
+            if not self.afficher_page_mails(self.numero_dans(phrase) - 1):
+                self.voix.parler("Cette page n'existe pas.")
+            return True
+        courant = getattr(self, "mail_courant", 0)
+        if courant and phrase in ("suivant", "le suivant", "lis le suivant", "mail suivant", "lis la suite",
+                                  "le mail suivant", "lis le mail suivant", "message suivant"):
+            if courant >= len(self.derniers_mails):
+                self.voix.parler("C'était le dernier mail de la liste.")
+            else:
+                self.cmd_lire_mail(f"lis le {courant + 1}")
+            return True
+        if courant and phrase in ("precedent", "le precedent", "lis le precedent", "mail precedent",
+                                  "le mail precedent", "message precedent"):
+            if courant <= 1:
+                self.voix.parler("C'est le premier de la liste.")
+            else:
+                self.cmd_lire_mail(f"lis le {courant - 1}")
+            return True
+        return False
 
     def choisir_mail(self, phrase: str) -> dict | None:
         """Le mail visé par « lis le 2 » (relève le courrier s'il le faut)."""
@@ -965,6 +1040,8 @@ class Aria:
             return None
         resume = self.derniers_mails[n - 1]
         self.mail_courant = n
+        self.moment_mails = time.time()
+        self.mails_ouverts = getattr(self, "mails_ouverts", set()) | {(resume["adresse_compte"], resume["uid"])}
         compte = aria_mail.compte_par_adresse(resume["adresse_compte"])
         if not compte:
             self.voix.parler("Cette boîte mail n'est plus configurée.")

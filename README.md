@@ -180,8 +180,12 @@ déplacé, effacé ni envoyé.
      et le mot de passe affichés par Bridge.
    Le mot de passe est tapé sans s'afficher et rangé dans KWallet (`secret-tool`, paquet
    `libsecret-tools`). S'il n'est pas installé, il va dans `~/.config/cyberdeck/mail_secrets.json`, lisible par toi seul.
-2. Ensuite : `mes mails`, `lis le 2`, `résume le 1` (le résumé est fait par le modèle local :
+2. Ensuite : `mes mails` (10 par page : `suivants`, `précédents`, `page 3`), `mes mails icloud`
+   pour une seule boîte, `lis le 2`, `lis le suivant`, `résume le 1` (le résumé est fait par le modèle local :
    rien ne sort du deck), `lis-le`, `résume-le`.
+
+Dans l'interface, **F8** (ou le bouton « ✉ Mes mails ») ouvre le navigateur : flèches pour
+choisir, Entrée pour lire, R pour résumer, Échap pour fermer (jusqu'à 60 mails par boîte).
 
 ARIA vérifie tes boîtes toutes les 5 minutes et annonce les nouveaux mails ; l'encart BILAN
 affiche le nombre de non-lus. Section `mail` dans `config.json` : `verifier_minutes`,
@@ -285,6 +289,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.18** : parcourir les mails : pages, « lis le suivant », une seule boîte, navigateur F8 (flèches + Entrée).
 - **v0.17.1** : on compte surtout les non-lus de la semaine ; message plus clair quand le mot de passe est refusé.
 - **v0.17** : lecteur d'e-mails en lecture seule (Gmail, iCloud, Proton Bridge) : liste, lecture, résumé local, annonce des nouveaux.
 - **v0.16** : la météo (Open-Meteo, conseils, bulletin du matin) et la santé / l'historique de la batterie.

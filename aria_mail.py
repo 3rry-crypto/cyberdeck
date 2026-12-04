@@ -181,7 +181,7 @@ def _resume_entete(compte: dict, uid: str, brut: bytes) -> dict:
 MOIS_IMAP = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def non_lus(compte: dict, maxi: int = 20) -> tuple[int, int, list[dict]]:
+def non_lus(compte: dict, maxi: int = 60) -> tuple[int, int, list[dict]]:
     """(nombre total de non-lus, non-lus des 7 derniers jours, les `maxi` plus récents).
     Ne marque rien comme lu."""
     imap = connexion(compte)
@@ -197,12 +197,15 @@ def non_lus(compte: dict, maxi: int = 20) -> tuple[int, int, list[dict]]:
         except imaplib.IMAP4.error:
             semaine = len(uids)
         mails = []
-        for uid in uids[-maxi:]:
-            _, reponse = imap.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+        choisis = uids[-maxi:]
+        if choisis:   # une seule requête pour tous les en-têtes (bien plus rapide)
+            _, reponse = imap.uid("fetch", b",".join(choisis),
+                                  "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
             for partie in reponse:
                 if isinstance(partie, tuple):
-                    mails.append(_resume_entete(compte, uid.decode(), partie[1]))
-                    break
+                    trouve = re.search(rb"UID (\d+)", partie[0])
+                    if trouve:
+                        mails.append(_resume_entete(compte, trouve.group(1).decode(), partie[1]))
         return len(uids), semaine, mails
     except (OSError, imaplib.IMAP4.error) as e:
         raise ErreurMail(f"{compte['nom']} : {e}") from e
