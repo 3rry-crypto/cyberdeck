@@ -249,13 +249,21 @@ def _session_graphique() -> list[str]:
     « session/auto » ne suffit pas : depuis Konsole, elle tombe parfois sur une session
     sans écran (« Your session has no seat »)."""
     chemins = []
+    # 1. Mes sessions qui ont un poste (« seat0 » : un vrai écran et un clavier).
+    #    Une session de bureau à distance (Chrome Remote Desktop…) n'en a pas.
+    liste = _busctl("call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager", "ListSessions", systeme=True) or ""
+    # réponse : a(susso) 3 "1" 1000 "j3rry" "" "/org/…/session/_31" "16" 1000 "j3rry" "seat0" "/org/…/session/_316" …
+    for _id, uid, _nom, poste, chemin in re.findall(
+            r'"([^"]*)" (\d+) "([^"]*)" "([^"]*)" "(/org/freedesktop/login1/session/[^"]+)"', liste):
+        if poste and int(uid) == os.getuid():
+            chemins.append(chemin)
+    # 2. La session « d'affichage » de l'utilisateur, puis celle du programme lui-même.
     reponse = _busctl("get-property", "org.freedesktop.login1", "/org/freedesktop/login1/user/self",
                       "org.freedesktop.login1.User", "Display", systeme=True) or ""
-    # réponse : (so) "2" "/org/freedesktop/login1/session/_32"
-    trouve = re.findall(r'"(/org/freedesktop/login1/session/[^"]+)"', reponse)
-    chemins += trouve
+    chemins += re.findall(r'"(/org/freedesktop/login1/session/[^"]+)"', reponse)
     chemins.append("/org/freedesktop/login1/session/auto")
-    return chemins
+    return list(dict.fromkeys(chemins))   # sans doublon, dans l'ordre
 
 
 def _luminosite_logind(cible, ecart) -> bool:
