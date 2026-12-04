@@ -118,7 +118,7 @@ Ce n'est pas le modèle de langage qui décide : la reconnaissance se fait par d
 simples dans `aria_outils.py` (un petit modèle pourrait mal comprendre ou inventer).
 Une question (« comment baisser le son ? ») ne déclenche rien.
 
-La luminosité passe par KDE (aucun droit spécial, le curseur de KDE s'affiche). Hors de KDE,
+La luminosité passe par KDE, sinon par systemd-logind (aucun droit spécial). En dernier recours,
 il faut `brightnessctl` (`sudo apt install brightnessctl`), puis, une seule fois,
 `sudo usermod -aG video $USER` et se déconnecter / reconnecter.
 
@@ -209,6 +209,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.11.1** : luminosité par systemd-logind (sans droits spéciaux), « quel est mon nom ? »
+  répondu directement, le journal ne note plus les échanges sans intérêt.
 - **v0.11** : oublier un souvenir précis, prononciation du nom, ARIA ne confond plus « tu » et
   « je » en relisant son journal.
 - **v0.10.2** : luminosité réglée par KDE (plus besoin du groupe « video »).

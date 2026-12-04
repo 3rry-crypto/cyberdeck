@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 
 
 def utiliser_venv() -> None:
@@ -388,7 +388,10 @@ class Cerveau:
             "mon exposé sur les volcans ?\n- Quelle heure est-il ?\n"
             "Exemple de résumé : Léo m'a dit qu'il était en 1re et m'a demandé de l'aide pour son "
             "exposé sur les volcans.\n\n"
-            "Réponds uniquement avec le résumé."
+            f"S'il n'y a RIEN à retenir (seulement des tests, des questions sur toi, sur ton nom, sur "
+            f"ta mémoire ou sur le nom de {utilisateur}, des phrases incompréhensibles), réponds "
+            "exactement : RIEN\n"
+            "Réponds uniquement avec le résumé, ou RIEN."
         )
         rep = self._requete("/api/chat", {
             "model": self.modele,
@@ -397,6 +400,8 @@ class Cerveau:
             "options": {"num_predict": 100, "temperature": 0.1},
         })
         texte = rep.get("message", {}).get("content", "").strip().strip('"«» ')
+        if normaliser(texte).startswith("rien"):
+            return None  # rien d'utile : on n'encombre pas le journal
         return texte or None
 
 # --------------------------------------------------------------------------

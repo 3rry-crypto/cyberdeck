@@ -250,15 +250,19 @@ class Aria:
             (["reparle", "voix on", "active ta voix", "remets ta voix"], self.cmd_reparler),
             (["verification", "verifie avant", "verifier avant", "envoi direct", "envoie direct"],
              self.cmd_verification),
-            (["prononce mon nom", "prononces mon nom", "prononcer mon nom", "prononce tu mon nom",
-              "prononce mon prenom", "prononce mon pseudo", "mon nom se prononce",
-              "mon prenom se prononce", "mon pseudo se prononce", "ca se prononce",
-              "prononciation de mon nom", "prononciation"], self.cmd_prononciation),
             (["oublie le souvenir", "oublie ce souvenir", "oublie le dernier souvenir",
               "efface le souvenir", "efface ce souvenir", "efface le dernier souvenir",
               "supprime le souvenir", "supprime ce souvenir", "supprime le dernier souvenir",
               "oublie les souvenirs", "efface les souvenirs", "supprime les souvenirs",
               "oublie le souvenir sur", "efface le souvenir sur"], self.cmd_oublier_souvenir),
+            (["prononce mon nom", "prononces mon nom", "prononcer mon nom", "prononce tu mon nom",
+              "prononce mon prenom", "prononce mon pseudo", "mon nom se prononce",
+              "mon prenom se prononce", "mon pseudo se prononce", "ca se prononce",
+              "prononciation de mon nom"], self.cmd_prononciation),
+            (["quel est mon nom", "quelle est mon nom", "c est quoi mon nom", "comment je m appelle",
+              "tu connais mon nom", "tu sais comment je m appelle", "qui suis je", "mon nom c est quoi",
+              "tu te souviens de mon nom", "quel est mon prenom", "quel est mon pseudo"],
+             self.cmd_mon_nom),
             (["retiens que", "retiens qu", "retiens bien que", "souviens toi que", "souviens toi qu",
               "note que", "note qu", "n oublie pas que", "n oublie pas qu"],
              self.cmd_retenir),
@@ -426,7 +430,8 @@ class Aria:
             if not contient(sans_nom, mots):
                 continue
             if (not self.cerveau_pret or courte
-                    or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir)
+                    or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
+                                    self.cmd_mon_nom)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
                 fonction(sans_nom)
                 return
@@ -760,6 +765,13 @@ class Aria:
         """La voix dit « Jerry » quand elle lit « j3rry » (le texte à l'écran ne change pas)."""
         nom = self.memoire.get("utilisateur") or ""
         self.parole.prononciations = {nom: self.prononciation_nom()} if nom else {}
+
+    def cmd_mon_nom(self, _phrase: str) -> None:
+        """« Quel est mon nom ? » : réponse directe (le petit modèle s'embrouille sur cette question)."""
+        if not self.memoire.get("utilisateur"):
+            self.voix.parler("Tu ne m'as pas encore dit ton nom. Dis-moi « je m'appelle », suivi de ton nom.")
+            return
+        self.voix.parler("Tu t'appelles {utilisateur}. Je ne l'oublie pas.")
 
     def cmd_prononciation(self, phrase: str) -> None:
         """« Prononce mon nom » : elle le dit. « Mon nom se prononce Djérie » : elle retient."""

@@ -156,12 +156,13 @@ def _luminosite(phrase: str, pas: int) -> Action | None:
 #  3. brightnessctl : il faut être dans le groupe « video ».
 # On parle à KDE par D-Bus (le « bus de messages » du bureau) avec busctl, fourni par systemd.
 
-def _busctl(*args: str) -> str | None:
-    """Envoie un message à KDE. Renvoie la réponse (« i 255 »…), ou None en cas d'échec."""
+def _busctl(*args: str, systeme: bool = False) -> str | None:
+    """Envoie un message D-Bus (au bureau KDE, ou au système si systeme=True).
+    Renvoie la réponse (« i 255 »…), ou None en cas d'échec."""
     if not shutil.which("busctl"):
         return None
     try:
-        r = subprocess.run(["busctl", "--user", *args], stdin=subprocess.DEVNULL,
+        r = subprocess.run(["busctl", "--system" if systeme else "--user", *args], stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -212,10 +213,52 @@ def _luminosite_kde5(cible, ecart) -> bool:
     return _busctl("call", service, chemin, interface, "setBrightness", "i", str(valeur)) is not None
 
 
+DOSSIER_RETROECLAIRAGE = Path("/sys/class/backlight")
+
+
+def _retroeclairage() -> Path | None:
+    """Le réglage de l'écran fourni par le noyau (/sys/class/backlight/intel_backlight…).
+    S'il y en a plusieurs, on préfère « firmware », puis « platform », puis « raw »."""
+    try:
+        appareils = [a for a in DOSSIER_RETROECLAIRAGE.iterdir() if (a / "max_brightness").exists()]
+    except OSError:
+        return None
+    ordre = {"firmware": 0, "platform": 1, "raw": 2}
+
+    def rang(a: Path) -> int:
+        try:
+            return ordre.get((a / "type").read_text().strip(), 3)
+        except OSError:
+            return 3
+    return min(appareils, key=rang) if appareils else None
+
+
+def _luminosite_logind(cible, ecart) -> bool:
+    """Par systemd-logind : il autorise la personne connectée à régler son écran,
+    sans mot de passe ni groupe spécial (c'est ce qu'utilise brightnessctl quand il le peut)."""
+    appareil = _retroeclairage()
+    if appareil is None:
+        return False
+    try:
+        maxi = int((appareil / "max_brightness").read_text())
+        actuel = int((appareil / "brightness").read_text())
+    except (OSError, ValueError):
+        return False
+    if maxi <= 0:
+        return False
+    valeur = _calculer(actuel, maxi, cible, ecart)
+    return _busctl("call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                   "org.freedesktop.login1.Session", "SetBrightness", "ssu",
+                   "backlight", appareil.name, str(valeur), systeme=True) is not None
+
+
 def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
     """cible : pourcentage voulu (40), ou ecart : +10 / -10. None si c'est fait, sinon l'erreur."""
-    if _luminosite_kde6(cible, ecart) or _luminosite_kde5(cible, ecart):
+    if _luminosite_kde6(cible, ecart) or _luminosite_kde5(cible, ecart) or _luminosite_logind(cible, ecart):
         return None
+    if _retroeclairage() is None:
+        return ("je ne trouve aucun réglage de luminosité pour cet écran (rien dans "
+                "/sys/class/backlight) : le noyau ne le propose pas")
     if not shutil.which("brightnessctl"):
         return "KDE ne répond pas, et brightnessctl n'est pas installé (sudo apt install brightnessctl)"
     reglage = f"{cible}%" if cible is not None else (f"+{ecart}%" if ecart > 0 else f"{-ecart}%-")
