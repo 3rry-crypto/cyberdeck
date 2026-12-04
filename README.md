@@ -167,6 +167,26 @@ ARIA le dit aussi à voix haute, avec une notification du bureau, **une seule fo
 section `surveillance` (`"batterie": [25, 15, 8]`, `"notification": false` pour la voix seule,
 `"active": false` pour tout couper).
 
+## Les e-mails (lecture seule)
+
+ARIA lit tes boîtes en IMAP **sans jamais rien modifier** : rien n'est marqué comme lu,
+déplacé, effacé ni envoyé.
+
+1. Dans un terminal : `python3 configurer_mail.py` (ou dis « configure mes mails » à ARIA).
+   - **Gmail** : il faut un *mot de passe d'application*, avec la validation en 2 étapes activée :
+     https://myaccount.google.com/apppasswords
+   - **iCloud** : il faut un *mot de passe pour app* : https://account.apple.com › Connexion et sécurité.
+   - **Proton** : il faut **Proton Mail Bridge** (offre payante) lancé sur le deck, avec l'adresse
+     et le mot de passe affichés par Bridge.
+   Le mot de passe est tapé sans s'afficher et rangé dans KWallet (`secret-tool`, paquet
+   `libsecret-tools`). S'il n'est pas installé, il va dans `~/.config/cyberdeck/mail_secrets.json`, lisible par toi seul.
+2. Ensuite : `mes mails`, `lis le 2`, `résume le 1` (le résumé est fait par le modèle local :
+   rien ne sort du deck), `lis-le`, `résume-le`.
+
+ARIA vérifie tes boîtes toutes les 5 minutes et annonce les nouveaux mails ; l'encart BILAN
+affiche le nombre de non-lus. Section `mail` dans `config.json` : `verifier_minutes`,
+`annoncer` (false pour ne plus les annoncer), `actif`.
+
 ## La météo
 
 `ma ville est Lyon` (ou `j'habite à Lyon`) une seule fois, puis : `météo`, `météo demain`,
@@ -265,6 +285,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.17** : lecteur d'e-mails en lecture seule (Gmail, iCloud, Proton Bridge) : liste, lecture, résumé local, annonce des nouveaux.
 - **v0.16** : la météo (Open-Meteo, conseils, bulletin du matin) et la santé / l'historique de la batterie.
 - **v0.15** : le bilan surveillé (encart BILAN, F7) : batterie par paliers avec conseils, mémoire, processeur, disque, température.
 - **v0.14.1** : la musique vise le lecteur qui joue vraiment.
