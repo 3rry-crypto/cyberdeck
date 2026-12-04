@@ -167,6 +167,23 @@ ARIA le dit aussi à voix haute, avec une notification du bureau, **une seule fo
 section `surveillance` (`"batterie": [25, 15, 8]`, `"notification": false` pour la voix seule,
 `"active": false` pour tout couper).
 
+## La météo
+
+`ma ville est Lyon` (ou `j'habite à Lyon`) une seule fois, puis : `météo`, `météo demain`,
+`va-t-il pleuvoir ?`, `météo à Paris`… ARIA ajoute ses conseils (parapluie, verglas, froid, chaleur).
+Au premier démarrage de la journée, elle te donne la météo en deux phrases
+(`"meteo": {"au_demarrage": false}` dans `config.json` pour l'en empêcher).
+Les données viennent d'[Open-Meteo](https://open-meteo.com) (gratuit, sans compte) ; seules les
+coordonnées de ta ville sont envoyées.
+
+## Santé de la batterie
+
+`santé de la batterie` : capacité actuelle comparée à celle d'origine, nombre de cycles, autonomie
+moyenne de la semaine, et les 7 derniers jours. ARIA note chaque décharge quand elle est allumée
+(`~/.config/cyberdeck/batterie.json`) ; après quelques semaines, elle compare ton autonomie du début
+à celle d'aujourd'hui. Si la batterie passe sous 80 % de santé (`"usure"` dans la section
+`surveillance`), elle te prévient (au plus une fois par mois) et l'encart BILAN le signale.
+
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
 ```bash
@@ -248,6 +265,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.16** : la météo (Open-Meteo, conseils, bulletin du matin) et la santé / l'historique de la batterie.
 - **v0.15** : le bilan surveillé (encart BILAN, F7) : batterie par paliers avec conseils, mémoire, processeur, disque, température.
 - **v0.14.1** : la musique vise le lecteur qui joue vraiment.
 - **v0.14** : la musique (pause, suivante, quelle chanson ?), les rappels et minuteurs (systemd).

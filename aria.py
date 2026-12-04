@@ -46,7 +46,9 @@ from aria_memoire import MemoireLongue, mots_importants
 from aria_outils import Outils, est_oui
 from aria_voix import (DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
                        prononciation_utilisateur)
+import aria_meteo
 import aria_rappels
+from aria_batterie import HistoriqueBatterie, limite_de_charge, lire_sante, virgule
 from aria_core import utiliser_venv
 
 # --------------------------------------------------------------------------
@@ -249,6 +251,8 @@ class Aria:
         self.memoire = charger_memoire()
         self.voix = Voix(self.config, self.memoire)
         self.surveillance = Surveillance(self.config.get("surveillance", {}))
+        self.historique_batterie = HistoriqueBatterie(self.config.get("surveillance", {}))
+        self.surveillance.sources.append(self.historique_batterie.points)
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
         self.cerveau_pret = False
@@ -306,6 +310,18 @@ class Aria:
               "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
              self.cmd_applications),
             (["programmes", "applications", "apps", "logiciels"], self.cmd_programmes),
+            (["ma ville est", "ma ville c est", "j habite a", "j habite au", "j habite en",
+              "j habite dans", "j habite sur", "change de ville", "changer de ville", "ma ville",
+              "quelle est ma ville", "ou j habite"], self.cmd_ville),
+            (["meteo", "quel temps", "temps fait il", "temps qu il fait", "temps va t il faire",
+              "temps fera t il", "temps qu il va faire", "va pleuvoir", "il pleut", "va t il pleuvoir",
+              "pleuvoir", "va neiger", "neiger", "fait froid dehors", "fait chaud dehors",
+              "temperature dehors", "temperature exterieure", "fait combien dehors", "il fait combien",
+              "previsions"], self.cmd_meteo),
+            (["sante de la batterie", "sante batterie", "usure de la batterie", "usure batterie",
+              "historique de la batterie", "historique batterie", "etat de la batterie",
+              "batterie usee", "batterie s use", "cycles de la batterie", "batterie tient"],
+             self.cmd_sante_batterie),
             (["bilan", "check up", "checkup", "des conseils", "tes conseils"], self.cmd_bilan),
             (["etat", "statut", "status", "rapport", "diagnostic"], self.cmd_etat),
             (["batterie", "autonomie"], self.cmd_batterie),
@@ -351,6 +367,7 @@ class Aria:
                 self.voix.parler(f"Dernière entrée de mon journal, le {date_lisible(self.journal[-1]['date'])} : "
                                  f"{self.journal[-1]['resume']}", style="dim", brut=True)
             self.resume_demarrage(capteurs)
+            self.meteo_du_jour()
 
         self.verifier_cerveau()
         if self.voix_active:
@@ -359,6 +376,9 @@ class Aria:
         sauver_memoire(self.memoire)
         self.voix.parler("Tape « aide » pour la liste des commandes.", style="dim")
         self.verifier_alertes(capteurs)
+        usure = self.historique_batterie.avertissement()
+        if usure:
+            self.voix.parler(usure, style="yellow")
 
     def verifier_cerveau(self) -> None:
         probleme = self.cerveau.diagnostic()
@@ -468,7 +488,8 @@ class Aria:
                 continue
             if (not self.cerveau_pret or courte
                     or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
-                                    self.cmd_mon_nom)
+                                    self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
+                                    self.cmd_sante_batterie)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
                 fonction(sans_nom)
                 return
@@ -535,6 +556,10 @@ class Aria:
     def verifier_alertes(self, capteurs: dict) -> None:
         """Le bilan surveillé : chaque problème est annoncé une fois, avec un conseil
         (la batterie prévient à chaque palier, voir Surveillance dans aria_core.py)."""
+        try:
+            self.historique_batterie.observer(capteurs)
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
         for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
             if niveau == "info":
                 self.voix.parler(message, style=COULEUR_OK)
@@ -564,6 +589,9 @@ class Aria:
         t.add_row("visite", "Visite guidée du cyberdeck")
         t.add_row("état", "Rapport complet du système")
         t.add_row("bilan", "Ce qui demande ton attention, avec mes conseils (F7)")
+        t.add_row("santé de la batterie", "Usure, cycles, autonomie, les 7 derniers jours")
+        t.add_row("ma ville est <ville>", "Pour la météo")
+        t.add_row("météo, météo demain, va-t-il pleuvoir ?", "La météo (aussi « météo à Paris »)")
         t.add_row("programmes", "Liste des programmes installés")
         t.add_row("lancer <nom|n°>", "Démarrer un programme")
         t.add_row("batterie, température, mémoire…", "Questions sur le matériel")
@@ -798,6 +826,140 @@ class Aria:
         self.voix.parler(
             f"Mémoire vive : {m.used / 1e9:.1f} Go utilisés sur {m.total / 1e9:.1f} Go ({m.percent:.0f} %)."
         )
+
+    # ---------------- météo ----------------
+
+    def ville_maison(self) -> dict | None:
+        return self.memoire.get("ville")
+
+    def cmd_ville(self, phrase: str) -> None:
+        original = self.derniere_entree or phrase
+        m = (re.search(r"ma ville (?:est|c['’ ]?est)\s*:?\s+(.+)", original, re.I)
+             or re.search(r"j['’ ]?\s*habite\s+(?:à|a|au|aux|en|dans|sur)\s+(.+)", original, re.I)
+             or re.search(r"changer? de ville\s*(?::|pour|,)?\s+(.+)", original, re.I))
+        if not m:
+            ville = self.ville_maison()
+            if ville:
+                self.voix.parler(f"Ta ville est {aria_meteo.nom_complet(ville)}. Pour la changer : "
+                                 "« ma ville est … ».")
+            else:
+                self.voix.parler("Je ne connais pas encore ta ville. Dis-moi par exemple : « ma ville est Lyon ».")
+            return
+        nom = re.sub(r"(?:,?\s*(?:s['’]il te pla[iî]t|stp|aria))+\s*$", "", m.group(1), flags=re.I)
+        nom = nom.strip(" .!?\"«»")
+        try:
+            villes = aria_meteo.chercher_villes(nom)
+        except aria_meteo.MeteoIndisponible:
+            self.voix.parler("Je n'arrive pas à joindre le service météo pour trouver ta ville. "
+                             "Tu es bien connecté à internet ?", style="yellow")
+            return
+        if not villes:
+            self.voix.parler(f"Je ne trouve aucune ville qui s'appelle « {nom} ». Vérifie l'orthographe ?",
+                             style="yellow")
+            return
+        ville = villes[0]
+        self.memoire["ville"] = ville
+        self.memoire.pop("meteo_du", None)
+        sauver_memoire(self.memoire)
+        autres = len({(v["region"], v["pays"]) for v in villes}) > 1
+        self.voix.parler(f"C'est noté : {aria_meteo.nom_complet(ville)}." + (
+            " Si ce n'est pas la bonne, précise le pays : « ma ville est Lyon, France »." if autres else ""))
+        self.cmd_meteo("meteo")
+
+    def cmd_meteo(self, phrase: str) -> None:
+        jour = aria_meteo.jour_demande(phrase)
+        demandee = aria_meteo.ville_demandee(phrase)
+        ville = None
+        try:
+            if demandee:
+                trouvees = aria_meteo.chercher_villes(demandee)
+                ville = trouvees[0] if trouvees else None
+            ville = ville or self.ville_maison()
+            if not ville:
+                self.voix.parler("Dis-moi d'abord où tu habites, par exemple : « ma ville est Lyon ».")
+                return
+            d = aria_meteo.previsions(ville["lat"], ville["lon"])
+        except aria_meteo.MeteoIndisponible:
+            self.voix.parler("Je n'arrive pas à joindre le service météo. Tu es bien connecté à internet ?",
+                             style="yellow")
+            return
+        t = Table(border_style="cyan", title=f"Météo · {aria_meteo.nom_complet(ville)}")
+        t.add_column("")
+        t.add_column("Temps")
+        t.add_column("Min / max", justify="right")
+        t.add_column("Pluie", justify="right")
+        for i, nom in enumerate(("Aujourd'hui", "Demain", "Après-demain")):
+            j = aria_meteo._jour(d, i)
+            if j["code"] is None:
+                continue
+            t.add_row(f"[bold]{nom}[/]" if i == (jour or 0) else nom,
+                      aria_meteo.CODES.get(j["code"], "?"),
+                      f"{aria_meteo._degres(j['min'])} / {aria_meteo._degres(j['max'])}",
+                      f"{j['pluie']} %" if j["pluie"] is not None else "")
+        console.print(t)
+        self.voix.parler(aria_meteo.bulletin(d, ville["nom"], jour))
+
+    def meteo_du_jour(self) -> None:
+        """Au premier démarrage de la journée : la météo en deux phrases."""
+        reglages = self.config.get("meteo", {})
+        ville = self.ville_maison()
+        aujourd_hui = datetime.now().date().isoformat()
+        if (not reglages.get("active", True) or not reglages.get("au_demarrage", True) or not ville
+                or self.memoire.get("meteo_du") == aujourd_hui):
+            return
+        try:
+            d = aria_meteo.previsions(ville["lat"], ville["lon"], delai=4)
+        except aria_meteo.MeteoIndisponible:
+            return  # pas d'internet : tant pis, on n'insiste pas au démarrage
+        self.memoire["meteo_du"] = aujourd_hui
+        self.voix.parler(aria_meteo.bulletin(d, ville["nom"]))
+
+    # ---------------- santé de la batterie ----------------
+
+    def cmd_sante_batterie(self, _phrase: str) -> None:
+        h = self.historique_batterie
+        sante = h.sante or lire_sante()
+        t = Table.grid(padding=(0, 2))
+        t.add_column(style="bold")
+        t.add_column()
+        phrases = []
+        if sante:
+            ligne = Table.grid(padding=(0, 2))
+            ligne.add_row(barre(sante["sante"], inverse=True, largeur=20), f"{sante['sante']:.0f} %")
+            t.add_row("Santé", ligne)
+            t.add_row("Capacité", f"{virgule(sante['pleine'])} {sante['unite']} sur {virgule(sante['origine'])} {sante['unite']} d'origine")
+            if sante["cycles"]:
+                t.add_row("Cycles", f"{sante['cycles']} charges complètes")
+            etat = ("en très bonne forme" if sante["sante"] >= 90 else "en bonne forme" if sante["sante"] >= 80
+                    else "un peu usée" if sante["sante"] >= 65 else "très usée")
+            phrases.append(f"Ta batterie est {etat} : elle garde {sante['sante']:.0f} % de sa capacité d'origine"
+                           + (f", après {sante['cycles']} cycles." if sante["cycles"] else "."))
+        else:
+            t.add_row("Santé", Text("illisible sur cette machine", style="dim"))
+            phrases.append("Je n'arrive pas à lire la santé de ta batterie.")
+        semaine = h.autonomie(h.decharges(7))
+        if semaine:
+            t.add_row("Autonomie", f"≈ {virgule(semaine)} h (moyenne des 7 derniers jours)")
+            phrases.append(f"À ton rythme de cette semaine, une charge complète tient environ {virgule(semaine)} heures.")
+        tendance = h.tendance()
+        if tendance:
+            t.add_row("Évolution", f"{virgule(tendance[0])} h au début → {virgule(tendance[1])} h maintenant")
+            if tendance[1] < tendance[0] * 0.8:
+                phrases.append(f"C'est moins qu'au début : environ {virgule(tendance[0])} heures.")
+        jours = h.par_jour(7)
+        if any(heures for _, heures, _ in jours):
+            t.add_row("", "")
+            for nom, heures, perdu in jours:
+                t.add_row(nom, f"{virgule(heures)} h sur batterie, {perdu} % utilisés" if heures
+                          else Text("sur secteur (ou ARIA fermée)", style="dim"))
+        else:
+            phrases.append("Je n'ai pas encore assez d'historique : je note chaque décharge quand je suis "
+                           "allumée. Reviens me demander dans quelques jours.")
+        conseil = limite_de_charge()
+        console.print(Panel(t, title="[bold]SANTÉ DE LA BATTERIE[/]", border_style="cyan", expand=False))
+        if conseil:
+            console.print(Text("→ " + conseil, style="dim"))
+        self.voix.parler(" ".join(phrases))
 
     def cmd_disque(self, _phrase: str) -> None:
         d = psutil.disk_usage("/")
@@ -1259,6 +1421,7 @@ class Aria:
         self.voix.parler("Ma voix est de retour.")
 
     def cmd_quitter(self, _phrase: str) -> None:
+        self.historique_batterie.sauver()
         self.ecrire_journal()
         self.voix.parler("Mise en veille. À bientôt, {utilisateur}.")
         if self.parole.prete:

@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.15"
+VERSION = "0.16"
 
 
 def utiliser_venv() -> None:
@@ -234,6 +234,7 @@ class Surveillance:
         self.pleine_annoncee = False
         self.signales: set[str] = set()
         self.cpu_haut_depuis: float | None = None
+        self.sources: list = []   # d'autres fonctions qui ajoutent des points (ex. usure de la batterie)
 
     @property
     def active(self) -> bool:
@@ -291,6 +292,11 @@ class Surveillance:
                   "Pose le deck sur une surface dure et dégage les aérations.")
         if not c.get("reseau"):
             point("reseau", "info", "Hors ligne", "Je fonctionne quand même : mon modèle est local.")
+        for source in self.sources:
+            try:
+                pts += source(c)
+            except Exception:  # une source en panne ne doit pas casser le bilan
+                pass
         return sorted(pts, key=lambda p: -ORDRE_NIVEAUX[p["niveau"]])
 
     def nouvelles_alertes(self, c: dict) -> list[tuple[str, str]]:

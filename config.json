@@ -53,7 +53,12 @@
     "cpu": 90,
     "cpu_duree": 60,
     "rappel_critique_minutes": 5,
-    "notification": true
+    "notification": true,
+    "usure": 80
+  },
+  "meteo": {
+    "active": true,
+    "au_demarrage": true
   },
   "personnalite": {
     "tutoiement": true,
