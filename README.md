@@ -1,10 +1,11 @@
-# ARIA — IA domestique du cyberdeck (prototype v0.7)
+# ARIA — IA domestique du cyberdeck (prototype v0.8)
 
 ## Organisation du code
 
 | Fichier | Rôle |
 |---|---|
 | `aria_core.py` | Le « cerveau », sans affichage : config, mémoire, journal, capteurs, alertes, dialogue avec Ollama |
+| `aria_memoire.py` | La mémoire intelligente : choisit les souvenirs utiles à chaque question |
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
 | `config.json` | Personnalité, programmes, visite, connaissances |
@@ -76,23 +77,49 @@ le terminal reste ouvert. Au démarrage, ARIA attend jusqu'à 20 s qu'Ollama soi
 
 - `~/.config/cyberdeck/memoire.json` : ton nom, le nombre de démarrages, la date de première activation
 - `~/.config/cyberdeck/journal.json` : le journal d'ARIA. À chaque `quitter`, elle résume la
-  conversation en 1 ou 2 phrases. Elle relit ses 5 derniers souvenirs à chaque démarrage
-  (réglage `souvenirs_long_terme` dans `ia_locale`).
+  conversation en 1 ou 2 phrases. Tu peux aussi lui dicter un souvenir mot pour mot :
+  `retiens que mon jeu s'appelle Neon Rift`.
+- `~/.config/cyberdeck/vecteurs.json` : l'index de recherche du journal (recalculé si besoin).
+
+### Mémoire intelligente
+
+À chaque message envoyé au modèle, ARIA ne relit pas tout son journal : elle choisit les
+souvenirs **liés à la question** (3 au maximum) et les **2 plus récents**. Une ligne
+`📖 souvenirs relus : …` montre lesquels.
+
+Pour qu'elle retrouve les souvenirs par le sens (« mon jeu vidéo » retrouve « mon RPG ») :
+
+```bash
+ollama pull nomic-embed-text    # petit modèle (~270 Mo), rapide sur processeur
+```
+
+Sans lui, elle cherche par mots-clés, ce qui marche déjà bien pour les noms précis.
+Un mot rare en commun avec la question compte toujours, même avec les embeddings.
+
+`souvenirs <sujet>` affiche ce qu'elle trouve, avec un score de **proximité** : si elle
+ramène des souvenirs hors sujet, monte `seuil_pertinence` ; si elle en rate, baisse-le.
+
+Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désactiver),
+`souvenirs_pertinents`, `souvenirs_recents`, `seuil_pertinence` (0 à 1),
+`afficher_souvenirs` (`false` pour cacher la ligne 📖).
 
 ## Commandes
 
 `aide`, `visite`, `état`, `programmes`, `lancer <nom|n°>`, `batterie`, `température`,
-`mémoire`, `disque`, `réseau`, `heure`, `date`, `appelle-moi`, `efface`, `oublie`, `journal`, `efface ton journal`, `quitter`
+`mémoire`, `disque`, `réseau`, `heure`, `date`, `appelle-moi`, `efface`, `oublie`, `journal`,
+`souvenirs <sujet>`, `retiens que <…>`, `efface ton journal`, `quitter`
 
 ## Historique des versions
 
+- **v0.8** : mémoire intelligente (souvenirs choisis selon la question, embeddings ou
+  mots-clés), commandes `retiens que …` et `souvenirs <sujet>`, journal jusqu'à 500 entrées.
 - **v0.7** : code séparé en `aria_core.py` (cerveau) + interfaces ; réponses du modèle en
   streaming ; effet machine à écrire dans l'interface Textual (Échap pour passer).
 - **v0.6** : interface Textual, journal de mémoire, lancement automatique.
 
 ## Prochaines étapes
 
-- Mémoire plus intelligente : ne relire que les souvenirs utiles à la question
+- Outils : actions proposées par le modèle, toujours avec confirmation
 - Voix : Piper (synthèse) et faster-whisper (reconnaissance), touche « appuyer pour parler »
 - Niveau 4 : accès internet surveillé (lecture seule, validation des sites, journal)
 - Interface graphique native : PySide6/Qt (natif KDE), en réutilisant la classe `Aria`

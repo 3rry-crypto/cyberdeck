@@ -34,9 +34,9 @@ FICHIER_CONFIG = DOSSIER / "config.json"
 DOSSIER_MEMOIRE = Path.home() / ".config" / "cyberdeck"
 FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
-TAILLE_MAX_JOURNAL = 100  # entrées conservées au maximum
+TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.7"
+VERSION = "0.8"
 
 
 def charger_config() -> dict:
@@ -172,7 +172,6 @@ class Cerveau:
         self.adresse = reglages.get("adresse", "http://localhost:11434").rstrip("/")
         self.souvenirs = reglages.get("souvenirs", 6)          # échanges retenus
         self.longueur_max = reglages.get("longueur_max", 200)  # tokens par réponse
-        self.souvenirs_long_terme = reglages.get("souvenirs_long_terme", 5)  # entrées du journal relues
         self.historique: list[dict] = []   # mémoire courte (fil de la conversation)
         self.session: list[dict] = []      # toute la session, pour le journal
 
@@ -204,7 +203,10 @@ class Cerveau:
         return None
 
     def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict,
-                       journal: list[dict] | None = None, premiere_activation: str | None = None) -> str:
+                       souvenirs_choisis: list[dict] | None = None, journal_vide: bool = True,
+                       premiere_activation: str | None = None) -> str:
+        """souvenirs_choisis : les entrées du journal utiles pour CE message
+        (choisies par MemoireLongue.choisir, voir aria_memoire.py)."""
         programmes = ", ".join(f"{p['nom']} ({p['description']})" for p in config["programmes"])
         batterie = f"{capteurs['batterie']} %" if capteurs["batterie"] is not None else "non détectée"
         perso = config.get("personnalite", {})
@@ -217,16 +219,19 @@ class Cerveau:
         souvenirs = ""
         if premiere_activation:
             souvenirs += f"Date de ta toute première activation : {date_lisible(premiere_activation)}.\n"
-        recents = (journal or [])[-self.souvenirs_long_terme:] if self.souvenirs_long_terme else []
-        if recents:
-            souvenirs += ("Tes souvenirs des conversations précédentes, extraits de ton journal "
+        if souvenirs_choisis:
+            souvenirs += ("Voici ce que ton journal contient d'utile pour ce message "
                           "(du plus ancien au plus récent) :\n")
-            souvenirs += "".join(f"- {date_lisible(e['date'])} : {e['resume']}\n" for e in recents)
-            souvenirs += ("Utilise ces souvenirs naturellement quand c'est pertinent. Ce sont tes SEULS "
-                          "souvenirs : ne mentionne jamais un événement passé qui n'y est pas écrit. "
+            souvenirs += "".join(f"- {date_lisible(e['date'])} : {e['resume']}\n" for e in souvenirs_choisis)
+            souvenirs += ("Utilise ces souvenirs naturellement quand c'est pertinent. Si on te parle d'un "
+                          "événement passé qui n'est pas écrit ici, dis franchement que tu ne t'en souviens "
+                          "pas : n'invente jamais un souvenir. "
                           "Les programmes disponibles ne sont pas des souvenirs.\n")
-        else:
+        elif journal_vide:
             souvenirs += "Ton journal est encore vide : tu n'as aucun souvenir de conversations précédentes.\n"
+        else:
+            souvenirs += ("Ton journal ne contient rien d'utile pour ce message. Si on te parle d'un "
+                          "événement passé, dis franchement que tu ne t'en souviens pas.\n")
 
         return (
             f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
@@ -249,7 +254,8 @@ class Cerveau:
             f"date et heure {datetime.now():%d/%m/%Y %H:%M}.\n"
             f"Programmes disponibles : {programmes}. "
             "Pour en lancer un, l'opérateur doit taper « lancer » suivi du nom. "
-            "Commandes utiles : aide, visite, état, programmes, journal, quitter."
+            "Commandes utiles : aide, visite, état, programmes, journal, « souvenirs » suivi d'un sujet, "
+            "« retiens que » suivi d'une information à noter, quitter."
         )
 
     def demander_flux(self, question: str, systeme: str) -> Iterator[str]:

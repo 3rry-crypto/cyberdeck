@@ -40,6 +40,7 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        charger_journal, charger_memoire, contient, date_lisible,
                        detecter_alertes, duree_lisible, lire_capteurs, normaliser,
                        salutation, sauver_journal, sauver_memoire)
+from aria_memoire import MemoireLongue, mots_importants
 
 # --------------------------------------------------------------------------
 # Couleurs et console
@@ -209,12 +210,16 @@ class Aria:
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
         self.cerveau_pret = False
         self.journal = charger_journal()
+        self.memoire_longue = MemoireLongue(self.cerveau, self.config.get("ia_locale", {}))
         self.derniere_entree = ""  # phrase d'origine (avec majuscules et accents)
 
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
             (["quitter", "au revoir", "bye", "exit", "eteins toi"], self.cmd_quitter),
+            (["retiens que", "retiens qu", "retiens bien que", "souviens toi que", "souviens toi qu",
+              "note que", "note qu", "n oublie pas que", "n oublie pas qu"],
+             self.cmd_retenir),
             (["efface ton journal", "oublie tout", "efface ta memoire"], self.cmd_effacer_journal),
             (["journal", "souvenirs", "tes souvenirs"], self.cmd_journal),
             (["la derniere fois", "on a parle", "dernier souvenir", "on s est dit"], self.cmd_derniere_fois),
@@ -290,6 +295,28 @@ class Aria:
         elif self.cerveau.actif:
             self.voix.parler(f"Module de réflexion hors ligne : {probleme}. "
                              "Je fonctionne en mode simplifié.", style="yellow")
+        if self.cerveau_pret:
+            self.verifier_memoire_longue()
+
+    def verifier_memoire_longue(self) -> None:
+        """Recherche dans le journal : par le sens (embeddings) si possible, sinon par mots-clés."""
+        probleme = self.memoire_longue.verifier()
+        if probleme:
+            self.voix.parler(f"Mémoire : recherche par mots-clés ({probleme}).", style="dim")
+            return
+        a_indexer = len(self.journal)
+        try:
+            with console.status(f"[magenta]📖 {self.config['nom_ia']} relit son journal…[/]  "
+                                "[dim](Ctrl+C pour passer)[/]", spinner="dots"):
+                self.memoire_longue.indexer(self.journal)
+        except KeyboardInterrupt:
+            pass
+        if self.memoire_longue.vecteurs_ok:
+            self.voix.parler(f"Mémoire : recherche par le sens ({self.memoire_longue.modele_vecteurs}, "
+                             f"{a_indexer} souvenir{'s' if a_indexer > 1 else ''}).", style="dim")
+        else:
+            self.voix.parler("Mémoire : recherche par mots-clés (le modèle d'embeddings ne répond pas).",
+                             style="dim")
 
     def resume_demarrage(self, c: dict) -> None:
         """Petit bilan oral au démarrage, basé sur les vrais capteurs."""
@@ -358,19 +385,26 @@ class Aria:
             )
             return
 
-        systeme = self.cerveau.prompt_systeme(
-            self.config, self.memoire.get("utilisateur") or "opérateur", lire_capteurs(),
-            journal=self.journal, premiere_activation=self.memoire.get("premiere_activation"),
-        )
-        flux = self.cerveau.demander_flux(original, systeme)
+        flux = None
         try:
             # L'indicateur « analyse… » reste affiché jusqu'au PREMIER morceau de réponse
             # (c'est là que le modèle met le plus de temps), puis ARIA parle au fil de l'eau.
             with console.status(f"[cyan]⟳ {self.config['nom_ia']} analyse ta demande…[/]  "
                                 "[dim](Ctrl+C pour annuler)[/]", spinner="dots"):
+                # Mémoire intelligente : seulement les souvenirs utiles pour CE message
+                choisis = self.memoire_longue.choisir(original, self.journal)
+                systeme = self.cerveau.prompt_systeme(
+                    self.config, self.memoire.get("utilisateur") or "opérateur", lire_capteurs(),
+                    souvenirs_choisis=choisis, journal_vide=not self.journal,
+                    premiere_activation=self.memoire.get("premiere_activation"),
+                )
+                flux = self.cerveau.demander_flux(original, systeme)
                 premier = next(flux, None)
             if premier is None:
                 raise CerveauIndisponible("réponse vide")
+            if choisis and self.config.get("ia_locale", {}).get("afficher_souvenirs", True):
+                dates = ", ".join(date_lisible(e["date"])[:5] for e in choisis)
+                self.voix.parler(f"📖 souvenirs relus : {dates}", style="dim", brut=True)
             self.voix.parler_flux(chain([premier], flux))
         except KeyboardInterrupt:
             self.voix.parler("Réflexion annulée.", style="dim")
@@ -378,7 +412,8 @@ class Aria:
             self.cerveau_pret = False
             self.voix.alerte(f"Mon module de réflexion ne répond plus ({e}).")
         finally:
-            flux.close()  # coupe la connexion à Ollama si la réponse a été interrompue
+            if flux is not None:
+                flux.close()  # coupe la connexion à Ollama si la réponse a été interrompue
 
     def verifier_alertes(self, capteurs: dict) -> None:
         """Signale chaque problème une seule fois (tant qu'il persiste)."""
@@ -405,6 +440,8 @@ class Aria:
         t.add_row("efface", "Nettoyer l'écran")
         t.add_row("oublie", "Effacer le fil de la conversation en cours")
         t.add_row("journal", "Lire les souvenirs d'ARIA")
+        t.add_row("souvenirs <sujet>", "Chercher un sujet dans son journal")
+        t.add_row("retiens que <…>", "Lui dicter un souvenir, mot pour mot")
         t.add_row("efface ton journal", "Effacer tous ses souvenirs")
         t.add_row("(n'importe quoi d'autre)", "Discussion libre avec le modèle local")
         t.add_row("quitter", "Mettre l'IA en veille")
@@ -558,7 +595,14 @@ class Aria:
     def cmd_effacer(self, _phrase: str) -> None:
         console.clear()
 
-    def cmd_journal(self, _phrase: str) -> None:
+    def cmd_journal(self, phrase: str) -> None:
+        # « souvenirs rpg », « journal sur mon exposé » : on cherche le sujet
+        sujet = phrase
+        for mot in ("tes souvenirs", "souvenirs", "journal"):
+            sujet = sujet.replace(mot, " ", 1) if mot in sujet else sujet
+        if mots_importants(sujet):
+            self.chercher_souvenirs(" ".join(sujet.split()))
+            return
         if not self.journal:
             self.voix.parler("Mon journal est encore vide. Discutons un peu, et j'y écrirai en partant.")
             return
@@ -571,6 +615,40 @@ class Aria:
                             border_style="magenta", expand=False))
         if len(self.journal) > 15:
             self.voix.parler(f"Je n'affiche que les 15 derniers souvenirs sur {len(self.journal)}.", style="dim")
+
+    def chercher_souvenirs(self, sujet: str) -> None:
+        """Recherche lue directement dans le journal : aucun risque d'invention."""
+        trouves = self.memoire_longue.chercher(sujet, self.journal, 5)
+        if not trouves:
+            self.voix.parler(f"Je ne trouve rien sur « {sujet} » dans mon journal.", brut=True)
+            return
+        t = Table(border_style="magenta", show_lines=True)
+        t.add_column("Date", style="bold", no_wrap=True)
+        t.add_column("Souvenir")
+        t.add_column("Proximité", justify="right")  # pour régler « seuil_pertinence »
+        for score, i in sorted(trouves, key=lambda x: x[1]):   # ordre chronologique
+            proximite = "mot exact" if score >= 1 else f"{score:.0%}"
+            t.add_row(date_lisible(self.journal[i]["date"]), Text(self.journal[i]["resume"]),
+                      Text(proximite, style="dim"))
+        console.print(Panel(t, title=f"[bold]SOUVENIRS : {sujet.upper()}[/]",
+                            border_style="magenta", expand=False))
+
+    def cmd_retenir(self, _phrase: str) -> None:
+        """« Retiens que mon RPG s'appelle Néon » : écrit tel quel dans le journal.
+        C'est la façon la plus sûre de lui apprendre quelque chose : aucun résumé du modèle."""
+        trouve = re.search(r"(?:retiens(?: bien)?|souviens[- ]toi|note|n['’ ]?oublie pas)\s+qu(?:e\s+|['’])(.+)",
+                           self.derniere_entree, re.IGNORECASE)
+        fait = trouve.group(1).strip().rstrip(".!") if trouve else ""
+        if not fait:
+            self.voix.parler("Que dois-je retenir ? Dis par exemple : « retiens que mon jeu s'appelle Néon ».")
+            return
+        utilisateur = self.memoire.get("utilisateur") or "opérateur"
+        entree = {"date": datetime.now().isoformat(timespec="minutes"),
+                  "resume": f"{utilisateur} m'a demandé de retenir : {fait}.", "source": "dicte"}
+        self.journal.append(entree)
+        sauver_journal(self.journal)
+        self.memoire_longue.ajouter(entree, self.journal)
+        self.voix.parler(f"C'est noté dans mon journal : {fait}.", brut=True)
 
     def cmd_derniere_fois(self, _phrase: str) -> None:
         """Réponse lue directement dans le journal : aucun risque d'invention."""
@@ -595,6 +673,7 @@ class Aria:
         if normaliser(r) == "oui":
             self.journal = []
             sauver_journal(self.journal)
+            self.memoire_longue.oublier_tout()
             self.cerveau.session.clear()
             self.cerveau.oublier()
             self.voix.parler("C'est fait. Ma mémoire est vierge… C'est une drôle de sensation.")
@@ -617,8 +696,10 @@ class Aria:
             self.voix.parler("Je n'ai pas réussi à écrire dans mon journal cette fois.", style="dim")
             return
         if resume:
-            self.journal.append({"date": datetime.now().isoformat(timespec="minutes"), "resume": resume})
+            entree = {"date": datetime.now().isoformat(timespec="minutes"), "resume": resume}
+            self.journal.append(entree)
             sauver_journal(self.journal)
+            self.memoire_longue.ajouter(entree, self.journal)
             self.voix.parler(f"Noté dans mon journal : {resume}", style="dim", brut=True)
         self.cerveau.session.clear()
 

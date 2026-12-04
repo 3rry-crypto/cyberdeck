@@ -8,7 +8,11 @@
     "adresse": "http://localhost:11434",
     "souvenirs": 6,
     "longueur_max": 200,
-    "souvenirs_long_terme": 5,
+    "modele_vecteurs": "nomic-embed-text",
+    "souvenirs_pertinents": 3,
+    "souvenirs_recents": 2,
+    "seuil_pertinence": 0.55,
+    "afficher_souvenirs": true,
     "attente_demarrage": 20
   },
   "personnalite": {
