@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# La mémoire d'ARIA vit dans ~/.config/cyberdeck/ : elle n'entre jamais dans le dépôt.
+memoire.json
+journal.json
+*.zip
