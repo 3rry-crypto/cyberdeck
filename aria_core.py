@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.9.5"
+VERSION = "0.10.0"
 
 
 def utiliser_venv() -> None:
@@ -295,7 +295,11 @@ class Cerveau:
             f"Programmes disponibles : {programmes}. "
             "Pour en lancer un, l'opérateur doit taper « lancer » suivi du nom. "
             "Commandes utiles : aide, visite, état, programmes, journal, « souvenirs » suivi d'un sujet, "
-            "« retiens que » suivi d'une information à noter, quitter."
+            "« retiens que » suivi d'une information à noter, quitter. "
+            "L'opérateur peut aussi te demander de régler le son ou la luminosité, d'ouvrir ses "
+            "dossiers, de verrouiller ou d'éteindre l'ordinateur : c'est le programme qui s'en charge, "
+            "après sa confirmation. Toi, tu ne peux agir sur rien : ne prétends JAMAIS avoir fait "
+            "une action (régler, ouvrir, éteindre…) ; si on te le demande, propose la commande."
         )
 
     def demander_flux(self, question: str, systeme: str) -> Iterator[str]:

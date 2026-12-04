@@ -34,6 +34,11 @@
     "attente_parole": 6,
     "duree_max": 30
   },
+  "outils": {
+    "actifs": true,
+    "pas": 10,
+    "sans_confirmation": []
+  },
   "personnalite": {
     "tutoiement": true,
     "caractere": "calme, serviable, un peu mystérieuse, avec une touche d'humour",

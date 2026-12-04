@@ -43,6 +43,7 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        salutation, sauver_journal, sauver_memoire,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
+from aria_outils import Outils, est_oui
 from aria_voix import DecoupeurPhrases, Ecoute, Parole, contexte_ecoute
 from aria_core import utiliser_venv
 
@@ -235,6 +236,7 @@ class Aria:
         self.voix_active = reglages_voix.get("active", True)
         self.parole = Parole(reglages_voix)
         self.ecoute = Ecoute(reglages_voix)
+        self.outils = Outils(self.config.get("outils", {}))  # actions sur le deck, avec confirmation
         if self.voix_active:
             self.ecoute.charger_en_arriere_plan()  # Whisper met quelques secondes à charger
         self.derniere_entree = ""  # phrase d'origine (avec majuscules et accents)
@@ -404,6 +406,11 @@ class Aria:
         nom_ia = normaliser(self.config["nom_ia"])
         if sans_nom.startswith(nom_ia + " "):          # « ARIA, lance htop » -> « lance htop »
             sans_nom = sans_nom[len(nom_ia) + 1:]
+        # 0. Une action sur le deck (son, luminosité, dossiers, écran…) : toujours confirmée.
+        action = self.outils.comprendre(sans_nom)
+        if action:
+            self.faire(action)
+            return
         courte = len(sans_nom.split()) <= 5
         for mots, fonction in self.intentions:
             if not contient(sans_nom, mots):
@@ -503,6 +510,11 @@ class Aria:
         t.add_row("(n'importe quoi d'autre)", "Discussion libre avec le modèle local")
         t.add_row("écoute", "Lui parler au micro (F5 dans l'interface)")
         t.add_row("tais-toi / reparle", "Couper / remettre sa voix")
+        t.add_row("baisse le son, volume 40", "Régler le son (je demande toujours avant d'agir)")
+        t.add_row("luminosité 50, baisse la luminosité", "Régler l'écran")
+        t.add_row("ouvre mes documents…", "Ouvrir un dossier (documents, images, musique…)")
+        t.add_row("verrouille / éteins l'écran", "Verrouiller la session, éteindre l'écran")
+        t.add_row("éteins / redémarre l'ordinateur", "Éteindre, redémarrer, mettre en veille")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
         t.add_row("quitter", "Mettre l'IA en veille")
         console.print(Panel(t, title="[bold]COMMANDES[/]", border_style="yellow", expand=False))
@@ -772,11 +784,30 @@ class Aria:
         self.cerveau.session.clear()
 
     def cmd_ecouter(self, phrase: str) -> None:
-        """« écoute » : ARIA enregistre le micro jusqu'à un silence, puis traite la phrase
+        """« écoute » : ARIA enregistre le micro, puis traite la phrase
         exactement comme si tu l'avais tapée."""
         if phrase not in ("ecoute", "ecoute moi"):   # « écoute, j'ai une idée… » : discussion normale
             self.repondre_inconnu(phrase, self.derniere_entree)
             return
+        texte = self.ecouter_une_phrase()
+        if not texte:
+            return
+        if self.verification_active():
+            texte = self.verifier_transcription(texte)
+            if not texte:
+                self.voix.parler("Message annulé.", style="dim")
+                return
+        else:
+            console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
+            console.print(texte, markup=False, highlight=False)
+        phrase = normaliser(texte)
+        if not phrase or phrase in ("ecoute", "ecoute moi"):
+            return
+        self.derniere_entree = texte
+        self.repondre(phrase, texte)
+
+    def ecouter_une_phrase(self) -> str | None:
+        """Enregistre le micro et renvoie le texte compris (None si rien : le message est déjà dit)."""
         if not self.voix_active:
             self.voix.parler("La voix est désactivée dans config.json (« voix » → « active »).")
             return
@@ -817,23 +848,52 @@ class Aria:
             return
         except Exception as e:  # micro absent, problème de son…
             self.voix.alerte(f"Souci avec le micro ou la transcription : {e}")
-            return
+            return None
         if not texte:
             self.voix.parler("Je n'ai pas bien compris. Tu peux répéter ?")
+            return None
+        return texte
+
+    # ---------------- les outils (actions sur le deck) ----------------
+
+    def faire(self, action) -> None:
+        """Annonce l'action, demande confirmation, puis la lance."""
+        if action.commande is None:
+            self.voix.parler(f"Je voudrais {action.description}, mais il me manque un outil : "
+                             f"{action.manque}.", style="yellow", brut=True)
             return
-        if self.verification_active():
-            texte = self.verifier_transcription(texte)
-            if not texte:
-                self.voix.parler("Message annulé.", style="dim")
+        if self.outils.faut_confirmer(action):
+            if action.critique:
+                self.voix.alerte(f"Attention : je vais {action.description}.")
+            else:
+                self.voix.parler(f"Je vais {action.description}.", brut=True)
+            if not self.confirmer():
+                self.voix.parler("D'accord, je ne fais rien.", style="dim")
                 return
-        else:
-            console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
-            console.print(texte, markup=False, highlight=False)
-        phrase = normaliser(texte)
-        if not phrase or phrase in ("ecoute", "ecoute moi"):
-            return
-        self.derniere_entree = texte
-        self.repondre(phrase, texte)
+        if action.outil in ("eteindre", "redemarrer"):
+            self.ecrire_journal()          # avant que tout s'arrête
+            self.voix.parler("C'est parti. À tout à l'heure, {utilisateur}.")
+            self.parole.attendre()
+        erreur = self.outils.executer(action)
+        if erreur:
+            self.voix.alerte(f"Ça n'a pas marché : {erreur}")
+        elif action.outil not in ("eteindre", "redemarrer"):
+            self.voix.parler("C'est fait.", style="dim")
+
+    def confirmer(self) -> bool:
+        """« Je le fais ? » : oui / non au clavier, ou F5 (« écoute ») pour répondre au micro."""
+        for _ in range(2):  # une 2e chance si le micro n'a rien compris
+            reponse = normaliser(console.input(
+                "[bold yellow]TOI ›[/] [dim](Je le fais ? oui / non · F5 ou « écoute » pour "
+                "répondre au micro)[/] "))
+            if reponse not in ("ecoute", "ecoute moi"):
+                return est_oui(reponse)
+            texte = self.ecouter_une_phrase()
+            if texte:
+                console.print("\n[bold yellow]TOI 🎙 ›[/] ", end="")
+                console.print(texte, markup=False, highlight=False)
+                return est_oui(normaliser(texte))
+        return False
 
     def verifier_transcription(self, texte: str) -> str:
         """Mode « vérifier avant d'envoyer » : le texte compris est déjà écrit sur la ligne,

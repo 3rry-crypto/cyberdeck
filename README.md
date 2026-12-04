@@ -7,6 +7,7 @@
 | `aria_core.py` | Le « cerveau », sans affichage : config, mémoire, journal, capteurs, alertes, dialogue avec Ollama |
 | `aria_memoire.py` | La mémoire intelligente : choisit les souvenirs utiles à chaque question |
 | `aria_voix.py` | La voix : parler (Piper) et écouter (faster-whisper) |
+| `aria_outils.py` | Les outils : son, luminosité, dossiers, écran… toujours avec confirmation |
 | `installer_voix.sh` | Installe la voix (une seule fois) |
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
@@ -96,6 +97,36 @@ Autres voix françaises : `fr_FR-upmc-medium`, `fr_FR-tom-medium`, `fr_FR-gilles
 (`./installer_voix.sh fr_FR-upmc-medium`, puis changer `voix_piper`).
 Pour tout désinstaller : `rm -rf .venv ~/.local/share/cyberdeck/voix`.
 
+## Les outils : ARIA agit sur le deck (avec ta permission)
+
+ARIA comprend quelques demandes précises, au clavier ou au micro :
+
+| Tu dis… | Elle fait… |
+|---|---|
+| « baisse le son », « monte le son de 20 », « volume 40 », « coupe le son », « remets le son » | règle le son (`wpctl`, sinon `pactl` ou `amixer`) |
+| « luminosité 50 », « baisse la luminosité », « luminosité au minimum » | règle l'écran (`brightnessctl`) |
+| « ouvre mes documents » (téléchargements, images, musique, vidéos, bureau, dossier du deck) | ouvre le dossier |
+| « verrouille l'écran », « éteins l'écran » | verrouille la session, éteint l'écran |
+| « mets l'ordinateur en veille », « redémarre le PC », « éteins l'ordinateur » | veille, redémarrage, arrêt |
+
+**Elle demande toujours avant d'agir** : « Je vais baisser le son de 10 %. » puis
+« Je le fais ? ». Réponds `oui` / `non` au clavier, ou **F5** pour répondre au micro.
+Tout ce qui n'est pas un « oui » clair annule. Éteindre et redémarrer sont annoncés
+en rouge, et elle écrit son journal avant.
+
+Ce n'est pas le modèle de langage qui décide : la reconnaissance se fait par des règles
+simples dans `aria_outils.py` (un petit modèle pourrait mal comprendre ou inventer).
+Une question (« comment baisser le son ? ») ne déclenche rien.
+
+Pour la luminosité, il faut `brightnessctl` : `sudo apt install brightnessctl`.
+
+Réglages dans `config.json`, section `outils` :
+- `actifs` : `false` pour tout désactiver ;
+- `pas` : de combien monter ou baisser (10 %) ;
+- `sans_confirmation` : outils à lancer sans demander, par exemple `["volume", "luminosite"]`
+  (possibles : `volume`, `luminosite`, `dossier`, `verrouiller`, `ecran`, `veille`).
+  Éteindre et redémarrer demandent **toujours** confirmation.
+
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
 ```bash
@@ -164,6 +195,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.10** : les outils (son, luminosité, dossiers, écran, veille, arrêt), toujours avec
+  confirmation, au clavier ou au micro.
 - **v0.9.5** : F6 ou « vérification on / off » pour activer ou couper la relecture de la phrase dictée.
 - **v0.9.4** : correction de l'écoute dans l'interface sous Python 3.14 (« bad value(s) in fds_to_keep »).
 - **v0.9.3** : vérifier (et corriger) la phrase dictée avant de l'envoyer.
@@ -184,6 +217,6 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Prochaines étapes
 
-- Outils : actions proposées par le modèle, toujours avec confirmation
+- Outils : en ajouter d'autres (Wi-Fi, Bluetooth, capture d'écran…)
 - Niveau 4 : accès internet surveillé (lecture seule, validation des sites, journal)
 - Interface graphique native : PySide6/Qt (natif KDE), en réutilisant la classe `Aria`
