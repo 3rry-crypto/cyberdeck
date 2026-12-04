@@ -240,6 +240,7 @@ class AriaApp(App):
         super().__init__()
         self.file: queue.Queue = queue.Queue()
         self.passer_ecriture = threading.Event()  # Échap : finir la phrase d'un coup
+        self.ecoute_demandee = False  # F5 appuyé, l'écoute n'a pas encore commencé
         self.fil_principal = threading.get_ident()
         aria.console = ConsoleTUI(self)       # aria.py écrit désormais dans l'interface
         self.moteur = AriaTUI(self)
@@ -340,6 +341,7 @@ class AriaApp(App):
                     continue
                 self.moteur.derniere_entree = contenu
                 self.moteur.repondre(phrase, contenu)
+                self.ecoute_demandee = False
                 self.moteur.verifier_alertes(aria_core.lire_capteurs())
         except Exception as e:  # une erreur ne doit pas figer l'interface
             self.depuis_moteur(self.ecrire, Text(f"Erreur interne : {e!r}", style="bold red"))
@@ -403,6 +405,13 @@ class AriaApp(App):
         self.moteur.parole.taire()
 
     def action_ecouter(self) -> None:
+        """F5 : commence à écouter… et, en mode « touche », un 2e appui termine."""
+        if self.moteur.ecoute.en_cours:
+            self.envoyer("", afficher=False)   # = Entrée : fin de l'enregistrement
+            return
+        if self.ecoute_demandee:
+            return  # déjà demandé : ARIA finit ce qu'elle faisait, puis écoute
+        self.ecoute_demandee = True
         self.passer_ecriture.set()
         self.moteur.parole.taire()
         self.envoyer("écoute", afficher=False)

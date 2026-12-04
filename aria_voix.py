@@ -17,6 +17,7 @@ de fonctionner au clavier : la voix est un bonus, jamais une obligation.
 
 import queue
 import re
+from collections import deque
 import shutil
 import subprocess
 import threading
@@ -196,6 +197,7 @@ HALLUCINATIONS = ("sous-titres", "sous-titrage", "amara.org", "merci d'avoir reg
 
 FREQUENCE = 16000          # Whisper travaille en 16 kHz, mono
 BLOC = FREQUENCE // 10     # on analyse le son par blocs de 0,1 s
+SATURATION = 15000         # bruit de fond au-dessus : le micro est réglé beaucoup trop fort
 
 # Comment demander du son brut 16 bits / 16 kHz / mono à chaque enregistreur :
 #   arecord : ALSA, le plus courant ;
@@ -224,8 +226,15 @@ class Ecoute:
         self.modele = reglages.get("modele_whisper", "small")   # tiny, base, small, medium
         self.enregistreur = reglages.get("enregistreur", "arecord")
         self.silence_fin = reglages.get("silence_fin", 1.2)     # secondes de silence pour s'arrêter
-        self.duree_max = reglages.get("duree_max", 20)
+        self.duree_max = reglages.get("duree_max", 30)
         self.attente_max = reglages.get("attente_parole", 6)    # si tu ne dis rien
+        # « touche » : F5 pour commencer, F5 (ou Entrée) pour finir — insensible à la télé.
+        # « silence » : s'arrête tout seul quand tu te tais (pièce calme).
+        self.mode = reglages.get("mode_ecoute", "touche")
+        self.facteur_seuil = reglages.get("facteur_seuil", 3.0)  # ta voix = X fois le bruit de fond
+        self.en_cours = False
+        self.sature = False
+        self._arret = threading.Event()
         self._whisper = None
         self.probleme: str | None = "pas encore chargée"
         self.dernier_max = 0.0     # volume le plus fort de la dernière écoute (diagnostic)
@@ -264,51 +273,71 @@ class Ecoute:
         return self._whisper is not None
 
     # -- enregistrement ---------------------------------------------------------
+    def arreter(self) -> None:
+        """Termine l'enregistrement en cours (mode « touche » : F5 ou Entrée)."""
+        self._arret.set()
+
     def enregistrer(self) -> bytes | None:
-        """Enregistre jusqu'à un silence. None si personne n'a parlé.
+        """Enregistre le micro. None si personne n'a parlé.
+
+        Mode « touche » : jusqu'à ce qu'on appelle arreter() (F5 ou Entrée), quel que soit
+                          le bruit autour. Le plus fiable avec la télé ou de la musique.
+        Mode « silence » : jusqu'à ce que tu te taises (le son redescend au niveau du bruit de fond).
+
         Lève RuntimeError si le micro n'envoie aucun son (avec le message de l'enregistreur)."""
+        self._arret.clear()
+        self.en_cours = True
         p = subprocess.Popen(commande_enregistreur(self.enregistreur),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         son = bytearray()
         self.dernier_max = 0.0
+        parle = False
         try:
-            # Bruit de fond de la pièce = le moment le PLUS CALME entendu jusqu'ici.
-            # (Une moyenne serait faussée si tu commences à parler tout de suite après F5 :
-            # ta voix compterait comme du « bruit » et le seuil deviendrait trop haut.)
             premiers = [p.stdout.read(BLOC * 2) for _ in range(3)]
             if not any(premiers):
                 p.kill()
                 erreur = p.stderr.read().decode(errors="replace").strip().splitlines()
                 raise RuntimeError(f"le micro n'envoie aucun son ({self.enregistreur} : "
                                    f"{erreur[-1] if erreur else 'pas de message'})")
-            plancher = min(volume(b) for b in premiers)
             son += b"".join(premiers)
+            # Bruit de fond = niveau « habituel » (médiane) des 3 dernières secondes AVANT que
+            # tu parles. Avec la télé allumée, c'est le niveau de la télé :
+            # ta voix doit nettement dépasser ce niveau pour compter.
+            fond = deque((volume(b) for b in premiers), maxlen=30)
             debut = time.time()
-            parle = False
-            dernier_son = time.time()
-            while True:
+            dernier_son = debut
+            while not self._arret.is_set():
                 bloc = p.stdout.read(BLOC * 2)
                 if not bloc:
                     break  # micro débranché, enregistreur arrêté…
                 son += bloc
                 maintenant = time.time()
                 v = volume(bloc)
-                plancher = min(plancher, v) if v > 0 else plancher
-                seuil = max(400.0, 3 * plancher)
+                if not parle:
+                    fond.append(v)
+                plancher = sorted(fond)[len(fond) // 2]
+                # Un son 16 bits ne dépasse jamais 32767 : au-delà, le seuil serait inatteignable.
+                seuil = min(max(400.0, self.facteur_seuil * plancher), 25000.0)
+                self.sature = plancher > SATURATION
                 self.dernier_max = max(self.dernier_max, v)
                 self.dernier_seuil = seuil
                 if v > seuil:
                     parle = True
                     dernier_son = maintenant
-                if not parle and maintenant - debut > self.attente_max:
-                    return None
-                if parle and maintenant - dernier_son > self.silence_fin:
-                    break
                 if maintenant - debut > self.duree_max:
                     break
+                if self.mode == "silence":
+                    if not parle and maintenant - debut > self.attente_max:
+                        return None
+                    if parle and maintenant - dernier_son > self.silence_fin:
+                        break
         finally:
+            self.en_cours = False
             p.kill()
             p.wait()
+        if self.mode == "touche":
+            # C'est toi qui as dit quand arrêter : Whisper décidera s'il y avait des paroles.
+            return bytes(son) if len(son) > FREQUENCE else None   # au moins une demi-seconde
         return bytes(son) if parle else None
 
     # -- transcription ------------------------------------------------------------

@@ -26,9 +26,11 @@
     "lecteur": "aplay",
     "modele_whisper": "small",
     "enregistreur": "arecord",
+    "mode_ecoute": "touche",
+    "facteur_seuil": 3.0,
     "silence_fin": 1.2,
     "attente_parole": 6,
-    "duree_max": 20
+    "duree_max": 30
   },
   "personnalite": {
     "tutoiement": true,

@@ -42,8 +42,8 @@ try:
     if not fond:
         erreur = p.stderr.read().decode(errors="replace").strip()
         sys.exit(f"✘ Aucun son reçu du micro.\n  Message de {enregistreur} : {erreur or '(aucun)'}")
-    bruit = min(fond)  # le moment le plus calme (comme ARIA)
-    seuil = max(400.0, 3 * bruit)
+    bruit = sorted(fond)[len(fond) // 2]  # niveau habituel (comme ARIA)
+    seuil = min(max(400.0, 3 * bruit), 25000.0)
     print(f"Bruit de fond : {bruit:.0f}   →   seuil de détection : {seuil:.0f}\n")
     maxi = 0.0
     fin = time.time() + 8
@@ -58,7 +58,13 @@ try:
         print(f"\r{v:7.0f} |{'█' * largeur:<60}| {repere:<7}", end="", flush=True)
     print(f"\n\nVolume le plus fort : {maxi:.0f} (seuil : {seuil:.0f})")
     autre = "parec" if enregistreur == "arecord" else "arecord"
-    if maxi < 50:
+    if bruit > 15000:
+        print("✘ Le micro SATURE : même quand tu te tais, il enregistre presque au maximum (32767).")
+        print("  → Paramètres système KDE › Son › Périphériques d'entrée : baisse le volume du micro")
+        print("    vers 30 %, puis relance ce test. Le bruit de fond doit tomber sous 2000.")
+        print("  → Si ça ne change rien : dans un terminal, lance  alsamixer , touche F4 (Capture),")
+        print("    et baisse « Capture » et « Internal Mic Boost » (flèches, Échap pour sortir).")
+    elif maxi < 50:
         print("✘ Le micro ne capte quasiment rien : il est coupé, ou ce n'est pas le bon micro.")
         print("  → Paramètres système KDE › Son › Périphériques d'entrée : choisis le bon micro,")
         print("    vérifie qu'il n'est pas en sourdine et monte son volume.")

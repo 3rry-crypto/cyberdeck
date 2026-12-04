@@ -69,15 +69,18 @@ Ensuite, rien ne change : `python3 aria_tui.py` utilise `.venv/` tout seul.
 - **Elle parle** pendant qu'elle écrit, phrase par phrase (les messages techniques en gris
   restent silencieux). **Échap** la fait taire ; `tais-toi` la rend muette, `reparle` lui
   rend la voix.
-- **Elle écoute** : **F5** (ou le bouton 🎙, ou la commande `écoute`), puis parle. Un silence
-  d'environ 1 seconde termine l'enregistrement ; ta phrase est traitée comme si tu l'avais tapée.
+- **Elle écoute** : **F5** (ou le bouton 🎙, ou la commande `écoute`), parle, puis **F5** (ou
+  Entrée) quand tu as fini ; ta phrase est traitée comme si tu l'avais tapée. Ce mode
+  (`"mode_ecoute": "touche"`) marche même avec la télé allumée. Dans une pièce calme,
+  `"mode_ecoute": "silence"` s'arrête tout seul quand tu te tais.
 
 Réglages (`voix` dans `config.json`) : `active` (false pour tout couper), `voix_piper`,
-`vitesse_parole` (1.2 = plus lent), `modele_whisper` (`base` = plus rapide, `small` =
+`vitesse_parole` (1.2 = plus lent), `mode_ecoute` (`touche` ou `silence`), `facteur_seuil`, `modele_whisper` (`base` = plus rapide, `small` =
 plus précis), `silence_fin` (secondes), `attente_parole`, `lecteur` / `enregistreur`.
 
 **Le micro ne marche pas ?** `.venv/bin/python test_micro.py` affiche le volume en direct et
-dit quoi régler. Si `arecord` ne capte rien, essaie `parec` (le micro choisi dans les réglages
+dit quoi régler. Un bruit de fond au-dessus de 15000 veut dire que le micro **sature** (volume
+d'entrée trop fort) : baisse-le vers 30 % dans les réglages son de KDE, ou dans `alsamixer`. Si `arecord` ne capte rien, essaie `parec` (le micro choisi dans les réglages
 son de KDE) : `.venv/bin/python test_micro.py parec`, et s'il marche, mets
 `"enregistreur": "parec"` dans `config.json` (paquet `pulseaudio-utils`).
 
@@ -153,6 +156,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.9.1** : écoute « touche » (F5 / F5) insensible à la télé, détection d'un micro saturé,
+  bruit de fond mesuré en continu en mode « silence ».
 - **v0.9** : la voix ! Piper (parole, phrase par phrase pendant l'écriture) et
   faster-whisper (écoute au micro, F5), installation par `./installer_voix.sh`.
 - **v0.8.3** : tri relatif des souvenirs (écart au meilleur score), proximité toujours affichée.

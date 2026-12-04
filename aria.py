@@ -24,6 +24,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from itertools import chain
@@ -341,8 +342,10 @@ class Aria:
             oreille = f"indisponible ({self.ecoute.probleme})"
         self.voix.parler(f"Voix : {parole} · Écoute : {oreille}.", style="dim", brut=True)
         if self.ecoute.prete or self.ecoute.probleme == "pas encore chargée":
-            self.voix.parler("Pour me parler : tape « écoute » (ou F5 dans l'interface), "
-                             "puis parle. « tais-toi » me rend muette.", style="dim")
+            fin = ("Entrée ou F5 pour finir" if self.ecoute.mode == "touche"
+                   else "un silence termine")
+            self.voix.parler(f"Pour me parler : F5 (ou « écoute »), parle, puis {fin}. "
+                             "« tais-toi » me rend muette.", style="dim")
 
     def verifier_memoire_longue(self) -> None:
         """Recherche dans le journal : par le sens (embeddings) si possible, sinon par mots-clés."""
@@ -782,14 +785,24 @@ class Aria:
                 return
         self.parole.taire()  # elle se tait pour ne pas s'entendre elle-même
         try:
-            with console.status("[bold green]🎙 Je t'écoute… parle maintenant.[/]  "
-                                "[dim](un silence termine, Ctrl+C pour annuler)[/]", spinner="dots"):
-                son = self.ecoute.enregistrer()
+            if self.ecoute.mode == "touche":
+                son = self.enregistrer_jusqua_touche()
+            else:
+                with console.status("[bold green]🎙 Je t'écoute… parle maintenant.[/]  "
+                                    "[dim](un silence termine, Ctrl+C pour annuler)[/]", spinner="dots"):
+                    son = self.ecoute.enregistrer()
+            if self.ecoute.sature:
+                self.voix.alerte("Ton micro sature : il enregistre au maximum en permanence. Baisse son "
+                                 "volume dans Paramètres système › Son › Périphériques d'entrée (vers 30 %).")
             if not son:
                 e = self.ecoute
-                self.voix.parler(f"Je n'ai rien entendu (volume le plus fort : {e.dernier_max:.0f}, "
-                                 f"il faut dépasser {e.dernier_seuil:.0f}). "
-                                 "Pour tester ton micro : .venv/bin/python test_micro.py", style="dim", brut=True)
+                if e.mode == "touche":
+                    self.voix.parler("Je n'ai rien entendu (enregistrement trop court).", style="dim")
+                else:
+                    self.voix.parler(f"Je n'ai rien entendu (volume le plus fort : {e.dernier_max:.0f}, "
+                                     f"il faut dépasser {e.dernier_seuil:.0f}). Avec du bruit autour, "
+                                     "essaie \"mode_ecoute\": \"touche\" dans config.json.",
+                                     style="dim", brut=True)
                 return
             with console.status("[cyan]✎ Je transcris…[/]", spinner="dots"):
                 texte = self.ecoute.transcrire(son)
@@ -809,6 +822,28 @@ class Aria:
             return
         self.derniere_entree = texte
         self.repondre(phrase, texte)
+
+    def enregistrer_jusqua_touche(self) -> bytes | None:
+        """Mode « touche » : on enregistre dans un fil séparé pendant qu'on attend Entrée
+        (ou F5 dans l'interface, qui envoie une Entrée vide)."""
+        resultat: dict = {}
+
+        def travail():
+            try:
+                resultat["son"] = self.ecoute.enregistrer()
+            except Exception as e:  # transmis au fil principal
+                resultat["erreur"] = e
+
+        fil = threading.Thread(target=travail, daemon=True)
+        fil.start()
+        try:
+            console.input("[bold green]🎙 Je t'écoute… parle, puis appuie sur Entrée (ou F5).[/] ")
+        finally:
+            self.ecoute.arreter()   # Entrée, F5… ou Ctrl+C : on coupe le micro dans tous les cas
+            fil.join(timeout=5)
+        if "erreur" in resultat:
+            raise resultat["erreur"]
+        return resultat.get("son")
 
     def cmd_taire(self, _phrase: str) -> None:
         self.parole.taire()
