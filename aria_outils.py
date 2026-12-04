@@ -40,6 +40,7 @@ class Action:
     manque: str | None = None      # outil système absent : comment l'installer
     detache: bool = False          # programme qui reste ouvert (gestionnaire de fichiers)
     fonction: Callable[[], str | None] | None = None   # à la place de la commande (luminosité KDE)
+    reussite: str | None = None    # ce qu'ARIA dit quand c'est fait (sinon « C'est fait. »)
 
 
 # ---------------------------------------------------------------- petits outils
@@ -430,6 +431,7 @@ class Application:
     fiche: Path
     mots: set[str]       # tous les noms possibles, normalisés : {"firefox", "firefox web browser"…}
     exec_: str
+    classe: str = ""     # StartupWMClass : le nom de la fenêtre (aide à retrouver le programme)
 
 
 def lister_applications() -> list[Application]:
@@ -461,7 +463,8 @@ def lister_applications() -> list[Application]:
             mots = {normaliser(n) for n in (e.get("Name"), e.get("Name[fr]"), fiche.stem.split(".")[-1])
                     if n}
             description = e.get("GenericName[fr]") or e.get("Comment[fr]") or e.get("GenericName") or ""
-            vues[identifiant] = Application(nom, description, fiche, mots, e.get("Exec"))
+            vues[identifiant] = Application(nom, description, fiche, mots, e.get("Exec"),
+                                            e.get("StartupWMClass", ""))
     return sorted((a for a in vues.values() if a), key=lambda a: normaliser(a.nom))
 
 
@@ -515,6 +518,193 @@ def commande_application(app: Application) -> list[str]:
     return [re.sub(r"%[a-zA-Z]", "", m) for m in morceaux]
 
 
+# ---------------------------------------------------------------- fermer une application
+
+VERBES_FERMER = ("ferme", "fermer", "fermes", "quitte", "quitter", "quittes")
+# Jamais fermés : le bureau lui-même, et ARIA (avec le terminal dans lequel elle tourne).
+PROTEGES = {"plasmashell", "kwin_wayland", "kwin_x11", "kwin", "xwayland", "systemd", "sddm",
+            "dbus-daemon", "pipewire", "wireplumber", "ollama"}
+
+
+def _noms_programme(app: Application) -> set[str]:
+    """Les noms sous lesquels le programme peut apparaître dans la liste des processus."""
+    noms = {app.fiche.stem.split(".")[-1].lower()}
+    if app.classe:
+        noms.add(app.classe.lower())
+    noms |= {m.replace(" ", "") for m in app.mots if " " not in m}
+    try:
+        morceaux = shlex.split(app.exec_)
+    except ValueError:
+        morceaux = app.exec_.split()
+    morceaux = [m for m in morceaux if "=" not in m and not m.startswith(("-", "%"))
+                and m not in ("env", "run", "flatpak", "snap")]
+    if morceaux:
+        noms.add(Path(morceaux[0]).name.lower())
+        noms.add(morceaux[0].split(".")[-1].lower())   # flatpak : org.mozilla.firefox -> firefox
+    return {n for n in noms if len(n) > 2}
+
+
+def processus_de(app: Application) -> tuple[list, bool]:
+    """(processus de l'application appartenant à l'utilisateur, vrai si on en a écarté
+    parce qu'ARIA tourne dedans)."""
+    import psutil
+    noms = _noms_programme(app)
+    moi = psutil.Process()
+    a_eviter = {moi.pid} | {p.pid for p in moi.parents()}
+    trouves, protege = [], False
+    for p in psutil.process_iter(["pid", "name", "exe", "cmdline", "uids"]):
+        try:
+            if p.info["uids"] is None or p.info["uids"].real != os.getuid():
+                continue
+            candidats = {(p.info["name"] or "").lower()}
+            if p.info["exe"]:
+                candidats.add(Path(p.info["exe"]).name.lower())
+            if p.info["cmdline"]:
+                candidats.add(Path(p.info["cmdline"][0]).name.lower())
+            if not candidats & noms or candidats & PROTEGES:
+                continue
+            if p.pid in a_eviter:
+                protege = True
+                continue
+            trouves.append(p)
+        except (psutil.Error, OSError):
+            continue
+    return trouves, protege
+
+
+def fermer_application(app: Application) -> str | None:
+    """Demande poliment au programme de se fermer (comme la croix de la fenêtre)."""
+    import psutil
+    processus, _ = processus_de(app)
+    if not processus:
+        return None   # déjà fermé entre-temps
+    for p in processus:
+        try:
+            p.terminate()
+        except psutil.Error:
+            pass
+    _, encore = psutil.wait_procs(processus, timeout=5)
+    if encore:
+        return (f"{app.nom} ne s'est pas fermé tout de suite : il attend peut-être une réponse "
+                "dans sa fenêtre (enregistrer ?)")
+    return None
+
+
+# ---------------------------------------------------------------- Wi-Fi, mode avion, Bluetooth
+
+MOTS_COUPER = ("coupe", "couper", "desactive", "desactiver", "eteins", "eteindre", "arrete", "arreter",
+               "off", "enleve", "enlever", "quitte", "quitter", "sors", "sortir", "stop")
+MOTS_ACTIVER = ("active", "activer", "allume", "allumer", "remets", "remettre", "rallume", "rallumer",
+                "reactive", "reactiver", "on", "reconnecte", "mets", "passe", "lance", "demarre")
+
+
+def _etat_voulu(phrase: str) -> str | None:
+    """« off » ou « on » d'après le verbe (couper passe avant activer : « désactive »)."""
+    if _a(phrase, *MOTS_COUPER):
+        return "off"
+    if _a(phrase, *MOTS_ACTIVER):
+        return "on"
+    return None
+
+
+def _wifi(phrase: str) -> Action | None:
+    if _a(phrase, "mode avion"):
+        etat = _etat_voulu(phrase)
+        if etat is None:
+            return None
+        # Activer le mode avion = couper les radios, et inversement.
+        radio, texte = (("on", "quitter le mode avion (Wi-Fi rallumé)") if etat == "off"
+                        else ("off", "passer en mode avion (Wi-Fi coupé : plus de réseau)"))
+        cmd = ["nmcli", "radio", "all", radio]
+    elif _a(phrase, "wifi", "wi fi", "wify"):
+        etat = _etat_voulu(phrase)
+        if etat is None:
+            return None   # « le wifi marche ? » : la commande « réseau » répond
+        texte = "couper le Wi-Fi (plus de réseau)" if etat == "off" else "activer le Wi-Fi"
+        cmd = ["nmcli", "radio", "wifi", etat]
+    else:
+        return None
+    if not shutil.which("nmcli"):
+        return Action("wifi", texte, None, manque="nmcli introuvable (sudo apt install network-manager)")
+    return Action("wifi", texte, cmd)
+
+
+def _bluetooth(phrase: str) -> Action | None:
+    if not _a(phrase, "bluetooth", "blue tooth", "bluetouf"):
+        return None
+    etat = _etat_voulu(phrase)
+    if etat is None:
+        return None
+    texte = "couper le Bluetooth" if etat == "off" else "activer le Bluetooth"
+    if not shutil.which("bluetoothctl"):
+        return Action("bluetooth", texte, None, manque="bluetoothctl introuvable (sudo apt install bluez)")
+    return Action("bluetooth", texte, ["bluetoothctl", "power", etat],
+                  fonction=lambda: regler_bluetooth(etat))
+
+
+def regler_bluetooth(etat: str) -> str | None:
+    def essai() -> tuple[bool, str]:
+        try:
+            r = subprocess.run(["bluetoothctl", "power", etat], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)
+        sortie = (r.stdout + r.stderr).strip()
+        return "succeeded" in sortie.lower() or (r.returncode == 0 and "fail" not in sortie.lower()), sortie
+    ok, sortie = essai()
+    if not ok and etat == "on" and shutil.which("rfkill"):
+        # Bluetooth « bloqué » (touche ou mode avion) : on le débloque, puis on réessaie.
+        subprocess.run(["rfkill", "unblock", "bluetooth"], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=5)
+        ok, sortie = essai()
+    if ok:
+        return None
+    lignes = sortie.splitlines()
+    if "no default controller" in sortie.lower():
+        return "je ne trouve pas de carte Bluetooth (ou le service bluetooth est arrêté)"
+    return lignes[-1] if lignes else "bluetoothctl a échoué"
+
+
+# ---------------------------------------------------------------- capture d'écran
+
+def _capture(phrase: str) -> Action | None:
+    if not (_a(phrase, "screenshot", "capture d ecran", "captures d ecran", "copie d ecran",
+               "capture ecran", "capture de l ecran", "capture de la fenetre", "capture de ma fenetre",
+               "imprime l ecran") or (_a(phrase, "capture") and _a(phrase, "fais", "fait", "prends",
+                                                                       "prend", "faire", "prendre"))):
+        return None
+    fenetre = _a(phrase, "fenetre")
+    delai = 0
+    trouve = re.search(r"(\d+) ?(s|sec|seconde|secondes)\b", phrase)
+    if trouve and int(trouve.group(1)) <= 60:
+        delai = int(trouve.group(1))
+    dossier = _dossier_xdg("PICTURES", "Images") / "Captures d'écran"
+    from datetime import datetime
+    fichier = dossier / f"capture-{datetime.now():%Y-%m-%d_%H-%M-%S}.png"
+    quoi = "la fenêtre active" if fenetre else "tout l'écran"
+    texte = f"faire une capture de {quoi}" + (f" dans {delai} secondes" if delai else "")
+    if not shutil.which("spectacle"):
+        return Action("capture", texte, None, manque="Spectacle introuvable (sudo apt install kde-spectacle)")
+    cmd = ["spectacle", "-b", "-n", "-a" if fenetre else "-f", "-o", str(fichier)]
+    if delai:
+        cmd[2:2] = ["-d", str(delai * 1000)]
+    return Action("capture", texte, cmd, fonction=lambda: faire_capture(cmd, fichier, delai),
+                  reussite=f"Capture enregistrée dans tes images, dossier « Captures d'écran » ({fichier.name}).")
+
+
+def faire_capture(cmd: list[str], fichier: Path, delai: int) -> str | None:
+    try:
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=delai + 20)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    if not fichier.exists():
+        lignes = (r.stderr or r.stdout).strip().splitlines()
+        return lignes[-1] if lignes else "Spectacle n'a pas enregistré l'image"
+    return None
+
+
 # ---------------------------------------------------------------- l'ensemble
 
 class Outils:
@@ -530,6 +720,29 @@ class Outils:
         if self._applications is None or relire:
             self._applications = lister_applications()
         return self._applications
+
+    def _fermer(self, phrase: str) -> Action | None:
+        """« ferme firefox », « quitte steam » : termine proprement une application ouverte."""
+        mots = phrase.split()
+        verbe = next((i for i, m in enumerate(mots) if m in VERBES_FERMER), None)
+        if verbe is None:
+            return None
+        cible = " ".join(m for m in mots[verbe + 1:] if m not in MOTS_AUTOUR)
+        if not cible:
+            return None   # « quitte » tout seul : c'est ARIA qu'on met en veille
+        trouvees = trouver_application(cible, self.applications())
+        if not trouvees:
+            return None   # « ferme ta… » : pas une application, on laisse les autres commandes
+        app = trouvees[0]
+        processus, protege = processus_de(app)
+        if protege and not processus:
+            return Action("fermer", f"fermer {app.nom}", None,
+                          manque=f"je ne peux pas fermer {app.nom} : je tourne moi-même dedans")
+        if not processus:
+            return Action("fermer", f"fermer {app.nom}", None, manque=f"{app.nom} n'est pas ouvert")
+        return Action("fermer", f"fermer {app.nom} (s'il te demande d'enregistrer, réponds-lui)",
+                      ["fermer", app.nom], fonction=lambda: fermer_application(app),
+                      reussite=f"{app.nom} est fermé.")
 
     def _application(self, phrase: str) -> Action | None:
         verbe, cible = cible_a_lancer(phrase)
@@ -559,7 +772,8 @@ class Outils:
             return None  # « comment baisser le son ? » : une question, pas un ordre
         for lire in (lambda p: _alimentation(p), lambda p: _ecran(p),
                      lambda p: _volume(p, self.pas), lambda p: _luminosite(p, self.pas),
-                     lambda p: _dossier(p), lambda p: self._application(p)):
+                     _wifi, _bluetooth, _capture,
+                     lambda p: _dossier(p), lambda p: self._fermer(p), lambda p: self._application(p)):
             action = lire(phrase)
             if action:
                 return action

@@ -536,6 +536,10 @@ class Aria:
         t.add_row("ouvre mes documents…", "Ouvrir un dossier (documents, images, musique…)")
         t.add_row("lance firefox, lance claude…", "Lancer une application installée")
         t.add_row("mes applications", "La liste des applications que je peux lancer")
+        t.add_row("ferme firefox", "Fermer une application ouverte")
+        t.add_row("coupe / active le wifi, mode avion", "Le Wi-Fi (nmcli)")
+        t.add_row("coupe / active le bluetooth", "Le Bluetooth")
+        t.add_row("fais une capture d'écran", "Capture (de la fenêtre, dans 5 secondes…)")
         t.add_row("verrouille / éteins l'écran", "Verrouiller la session, éteindre l'écran")
         t.add_row("éteins / redémarre l'ordinateur", "Éteindre, redémarrer, mettre en veille")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
@@ -1022,7 +1026,7 @@ class Aria:
         if erreur:
             self.voix.alerte(f"Ça n'a pas marché : {erreur}")
         elif action.outil not in ("eteindre", "redemarrer"):
-            self.voix.parler("C'est fait.", style="dim")
+            self.voix.parler(action.reussite or "C'est fait.", style="dim", brut=True)
 
     def confirmer(self) -> bool:
         """« Je le fais ? » : oui / non au clavier, ou F5 (« écoute ») pour répondre au micro."""
