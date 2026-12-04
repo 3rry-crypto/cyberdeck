@@ -123,7 +123,10 @@ def _volume(phrase: str, pas: int) -> Action | None:
 # ---------------------------------------------------------------- la luminosité
 
 def _luminosite(phrase: str, pas: int) -> Action | None:
-    if not _a(phrase, "luminosite", "lumiere de l ecran", "eclairage"):
+    # « humilité » : ce que Whisper entend parfois quand on dit « luminosité » (avec un nombre
+    # ou « baisse / monte », sinon on ne fait rien, voir plus bas).
+    if not _a(phrase, "luminosite", "luminosites", "lumiere", "lumiere de l ecran", "eclairage",
+              "humilite", "luminosite de l ecran"):
         return None
     n, s = _nombre(phrase), _sens(phrase)
     if _a(phrase, "minimum", "au min", "au plus bas"):
@@ -270,7 +273,12 @@ class Outils:
         except (OSError, subprocess.SubprocessError) as e:
             return str(e)
         if r.returncode != 0:
-            lignes = (r.stderr or r.stdout).strip().splitlines()
+            message = (r.stderr or r.stdout).strip()
+            if action.outil == "luminosite" and "permission" in message.lower():
+                return ("je n'ai pas le droit de régler l'écran. Une seule fois, dans un terminal : "
+                        "sudo usermod -aG video $USER  puis déconnecte-toi et reconnecte-toi "
+                        "(ou redémarre le deck)")
+            lignes = message.splitlines()
             return lignes[-1] if lignes else f"code de sortie {r.returncode}"
         return None
 

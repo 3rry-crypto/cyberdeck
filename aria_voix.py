@@ -231,7 +231,9 @@ def contexte_ecoute(nom_ia: str, utilisateur: str, programmes: list[str]) -> str
     return (f"Conversation en français entre {utilisateur} et {nom_ia}, l'intelligence artificielle "
             f"de son cyberdeck. Quelle heure est-il ? Quelle est la date ? Donne-moi l'état du deck. "
             f"Batterie, température, mémoire, disque, réseau. Lance le {', le '.join(programmes[:4])}. "
-            f"Retiens que… Tu te souviens de… Montre-moi ton journal. Raconte-moi une histoire.")
+            f"Retiens que… Tu te souviens de… Montre-moi ton journal. Raconte-moi une histoire. "
+            f"Baisse le son, volume 40. Luminosité 50, baisse la luminosité. Ouvre mes documents. "
+            f"Verrouille l'écran. Oui, vas-y. Non.")
 
 
 class Ecoute:

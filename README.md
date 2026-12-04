@@ -118,7 +118,8 @@ Ce n'est pas le modèle de langage qui décide : la reconnaissance se fait par d
 simples dans `aria_outils.py` (un petit modèle pourrait mal comprendre ou inventer).
 Une question (« comment baisser le son ? ») ne déclenche rien.
 
-Pour la luminosité, il faut `brightnessctl` : `sudo apt install brightnessctl`.
+Pour la luminosité, il faut `brightnessctl` : `sudo apt install brightnessctl`, puis, une seule
+fois, `sudo usermod -aG video $USER` (droit de régler l'écran) et se déconnecter / reconnecter.
 
 Réglages dans `config.json`, section `outils` :
 - `actifs` : `false` pour tout désactiver ;
@@ -195,6 +196,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.10.1** : Whisper connaît les mots des outils (« luminosité » n'est plus compris « humilité »),
+  message clair si le réglage de luminosité n'a pas les droits.
 - **v0.10** : les outils (son, luminosité, dossiers, écran, veille, arrêt), toujours avec
   confirmation, au clavier ou au micro.
 - **v0.9.5** : F6 ou « vérification on / off » pour activer ou couper la relecture de la phrase dictée.
