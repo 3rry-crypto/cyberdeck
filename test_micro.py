@@ -72,6 +72,11 @@ try:
     elif maxi < seuil:
         print("✘ Ta voix ne dépasse pas le seuil : monte le volume du micro dans les réglages KDE,")
         print("  ou rapproche-toi du micro.")
+    elif bruit > 2000:
+        print("~ La pièce est bruyante (télé, musique…) : ta voix dépasse à peine le bruit de fond.")
+        print("  Monter le volume du micro ne servirait à rien : le bruit monterait avec ta voix.")
+        print("  → Utilise le mode « touche » (réglage par défaut) : F5, tu parles, F5. Il ne dépend pas")
+        print("    du bruit. Pour de meilleurs résultats : baisse la télé, ou utilise un casque-micro.")
     elif maxi < 2 * seuil:
         print("~ Ça passe de justesse : monter un peu le volume du micro rendra ARIA plus fiable.")
     else:
