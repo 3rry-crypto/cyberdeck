@@ -98,11 +98,15 @@ ollama pull nomic-embed-text    # petit modèle (~270 Mo), rapide sur processeur
 Sans lui, elle cherche par mots-clés, ce qui marche déjà bien pour les noms précis.
 Un mot rare en commun avec la question compte toujours, même avec les embeddings.
 
-`souvenirs <sujet>` affiche ce qu'elle trouve, avec un score de **proximité** : si elle
-ramène des souvenirs hors sujet, monte `seuil_pertinence` ; si elle en rate, baisse-le.
+`souvenirs <sujet>` affiche ce qu'elle trouve, avec un score de **proximité** par le sens
+(même pour un « mot exact »). Un souvenir trouvé par le sens doit passer deux filtres :
+au moins `seuil_pertinence` (0,6), et pas plus de `ecart_pertinence` (0,05) sous le
+meilleur score. En français, `nomic-embed-text` donne souvent 55-65 % à tout : c'est
+l'écart qui fait le tri. Pour un modèle plus à l'aise en français, essaie
+`ollama pull bge-m3` puis `"modele_vecteurs": "bge-m3"` (plus gros : ~1,2 Go).
 
 Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désactiver),
-`souvenirs_pertinents`, `souvenirs_recents`, `seuil_pertinence` (0 à 1),
+`souvenirs_pertinents`, `souvenirs_recents`, `seuil_pertinence` (0 à 1), `ecart_pertinence`,
 `afficher_souvenirs` (`false` pour cacher la ligne 📖).
 
 ## Commandes
@@ -113,6 +117,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.8.3** : tri relatif des souvenirs (écart au meilleur score), proximité toujours affichée.
 - **v0.8.2** : une seule ARIA à la fois (deux ARIA s'effaçaient le journal l'une de l'autre).
 - **v0.8.1** : le journal s'écrit pendant la discussion, plus seulement en quittant.
 - **v0.8** : mémoire intelligente (souvenirs choisis selon la question, embeddings ou

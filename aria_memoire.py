@@ -61,8 +61,12 @@ class MemoireLongue:
         self.modele_vecteurs = reglages.get("modele_vecteurs", "nomic-embed-text")
         self.nb_pertinents = reglages.get("souvenirs_pertinents", 3)
         self.nb_recents = reglages.get("souvenirs_recents", 2)
-        self.seuil = reglages.get("seuil_pertinence", 0.55)  # similarité minimale (0 à 1)
+        self.seuil = reglages.get("seuil_pertinence", 0.6)   # similarité minimale (0 à 1)
+        # Écart maximal avec le MEILLEUR score. En français, nomic-embed-text donne souvent
+        # 55-65 % à tous les souvenirs, même hors sujet : seuls ceux qui se détachent comptent.
+        self.ecart = reglages.get("ecart_pertinence", 0.05)
         self.vecteurs_ok = False  # devient vrai si le modèle d'embeddings répond
+        self.derniers_sens: dict[int, float] = {}
         self._cache: dict[str, list[float]] = self._charger_cache()
 
     # ---------------- le cache des vecteurs ----------------
@@ -156,6 +160,7 @@ class MemoireLongue:
         if not journal or nombre <= 0:
             return []
         scores: dict[int, float] = {}
+        self.derniers_sens = {}  # proximité par le sens de chaque souvenir (pour l'affichage)
         # 1. Par le sens (si le modèle d'embeddings est là)
         vq = self._vecteur(question, question=True) if self.vecteurs_ok else None
         if vq is not None:
@@ -164,7 +169,11 @@ class MemoireLongue:
                 v = self._cache.get(self._cle(e["resume"]))
                 if v is not None:
                     s = cosinus(vq, v)
-                    if s >= self.seuil:
+                    self.derniers_sens[i] = s
+            if self.derniers_sens:
+                meilleur = max(self.derniers_sens.values())
+                for i, s in self.derniers_sens.items():
+                    if s >= self.seuil and s >= meilleur - self.ecart:
                         scores[i] = s
         # 2. Par mots-clés, toujours : un mot rare en commun (« Neon Rift ») est un indice
         #    très sûr, que les embeddings ratent parfois (surtout en français).

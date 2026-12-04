@@ -636,7 +636,12 @@ class Aria:
         t.add_column("Souvenir")
         t.add_column("Proximité", justify="right")  # pour régler « seuil_pertinence »
         for score, i in sorted(trouves, key=lambda x: x[1]):   # ordre chronologique
-            proximite = "mot exact" if score >= 1 else f"{score:.0%}"
+            # On affiche toujours la proximité par le sens, même quand un mot exact a suffi :
+            # c'est ce chiffre qu'il faut comparer à « seuil_pertinence ».
+            sens = self.memoire_longue.derniers_sens.get(i)
+            proximite = f"{sens:.0%}" if sens is not None else ""
+            if score >= 1:
+                proximite = f"mot exact · {proximite}" if proximite else "mot exact"
             t.add_row(date_lisible(self.journal[i]["date"]), Text(self.journal[i]["resume"]),
                       Text(proximite, style="dim"))
         console.print(Panel(t, title=f"[bold]SOUVENIRS : {sujet.upper()}[/]",

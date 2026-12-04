@@ -38,7 +38,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 
 
 _verrou = None  # fichier gardé ouvert tant qu'ARIA tourne
