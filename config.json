@@ -39,6 +39,22 @@
     "pas": 10,
     "sans_confirmation": []
   },
+  "surveillance": {
+    "active": true,
+    "batterie": [
+      25,
+      15,
+      8
+    ],
+    "batterie_pleine": 100,
+    "ram": 90,
+    "disque": 90,
+    "temperature": 85,
+    "cpu": 90,
+    "cpu_duree": 60,
+    "rappel_critique_minutes": 5,
+    "notification": true
+  },
   "personnalite": {
     "tutoiement": true,
     "caractere": "calme, serviable, un peu mystérieuse, avec une touche d'humour",

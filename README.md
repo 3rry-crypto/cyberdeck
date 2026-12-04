@@ -150,6 +150,23 @@ Réglages dans `config.json`, section `outils` :
 Le rappel est confié à **systemd** : il arrive **même si ARIA est fermée** (une notification qui reste
 à l'écran, et la voix d'ARIA). Un redémarrage de l'ordinateur efface les rappels en attente.
 
+## Le bilan surveillé
+
+L'encart **BILAN** (à droite, sous l'état du deck) affiche en permanence ce qui demande ton
+attention, avec un conseil. Il est vert quand tout va bien, orange s'il y a un souci, rouge si c'est urgent.
+ARIA le dit aussi à voix haute, avec une notification du bureau, **une seule fois par problème** :
+
+- **Batterie** (sans chargeur) : à 25 % elle te conseille de brancher, à 15 % elle insiste,
+  à 8 % c'est critique et elle te le rappelle toutes les 5 minutes. Quand tu branches, elle te remercie.
+  À 100 % sur secteur, elle te dit que tu peux débrancher.
+- **Mémoire vive** pleine : elle te dit quel programme en prend le plus.
+- **Processeur** à plus de 90 % pendant une minute : elle te dit quel programme le fait travailler.
+- **Disque** presque plein, **température** trop haute, **hors ligne**.
+
+`bilan` (ou **F7**) donne le point complet. Tous les seuils se règlent dans `config.json`,
+section `surveillance` (`"batterie": [25, 15, 8]`, `"notification": false` pour la voix seule,
+`"active": false` pour tout couper).
+
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
 ```bash
@@ -231,6 +248,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.15** : le bilan surveillé (encart BILAN, F7) : batterie par paliers avec conseils, mémoire, processeur, disque, température.
+- **v0.14.1** : la musique vise le lecteur qui joue vraiment.
 - **v0.14** : la musique (pause, suivante, quelle chanson ?), les rappels et minuteurs (systemd).
 - **v0.13.1** : bouton « Mes applications » (F4) dans l'encart PROGRAMMES.
 - **v0.13** : fermer une application, Wi-Fi et mode avion, Bluetooth, capture d'écran.

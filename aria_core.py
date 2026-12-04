@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.14.1"
+VERSION = "0.15"
 
 
 def utiliser_venv() -> None:
@@ -140,6 +140,10 @@ def lire_capteurs() -> dict:
     bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
     c["batterie"] = round(bat.percent) if bat else None
     c["secteur"] = bat.power_plugged if bat else None
+    c["autonomie"] = None   # secondes restantes sur batterie, si le système sait l'estimer
+    if bat and not bat.power_plugged and bat.secsleft not in (psutil.POWER_TIME_UNLIMITED,
+                                                               psutil.POWER_TIME_UNKNOWN):
+        c["autonomie"] = int(bat.secsleft)
 
     c["temperature"] = None
     try:
@@ -173,21 +177,163 @@ def duree_lisible(secondes: int) -> str:
     return f"{h} h {m:02d} min" if h else f"{m} min"
 
 
-def detecter_alertes(c: dict) -> list[tuple[str, str]]:
-    """Renvoie une liste (identifiant, message) des problèmes détectés."""
-    alertes = []
-    if c["batterie"] is not None and not c["secteur"]:
-        if c["batterie"] <= 10:
-            alertes.append(("bat10", "Batterie critique : {}% ! Branche le deck immédiatement.".format(c["batterie"])))
-        elif c["batterie"] <= 20:
-            alertes.append(("bat20", "Batterie faible : {}%. Pense à brancher le deck.".format(c["batterie"])))
-    if c["ram"] >= 90:
-        alertes.append(("ram", "La mémoire vive est presque pleine ({}%). Ferme quelques programmes.".format(c["ram"])))
-    if c["disque"] >= 90:
-        alertes.append(("disque", "Le disque est presque plein ({}%).".format(c["disque"])))
-    if c["temperature"] is not None and c["temperature"] >= 85:
-        alertes.append(("temp", "Le processeur chauffe : {} °C. Vérifie la ventilation.".format(c["temperature"])))
-    return alertes
+# --------------------------------------------------------------------------
+# Le bilan surveillé : ce qui demande ton attention, avec un conseil
+# --------------------------------------------------------------------------
+
+SURVEILLANCE_DEFAUT = {
+    "active": True,
+    "batterie": [25, 15, 8],    # paliers d'alerte (le dernier = critique, rappelé régulièrement)
+    "batterie_pleine": 100,     # « tu peux débrancher » (null pour ne jamais le dire)
+    "ram": 90,
+    "disque": 90,
+    "temperature": 85,
+    "cpu": 90,                  # processeur au-dessus de ce seuil…
+    "cpu_duree": 60,            # … pendant tant de secondes d'affilée
+    "rappel_critique_minutes": 5,
+    "notification": True,       # notification du bureau en plus de la voix
+}
+
+ORDRE_NIVEAUX = {"info": 0, "attention": 1, "critique": 2}
+
+
+def plus_gros_processus(selon: str) -> tuple[str, float] | None:
+    """Le programme (de l'utilisateur) qui prend le plus de mémoire (Go) ou de processeur (%)."""
+    totaux: dict[str, float] = {}
+    moi = os.getuid()
+    for p in psutil.process_iter(["name", "uids", "memory_info"]):
+        try:
+            if p.info["uids"] is None or p.info["uids"].real != moi:
+                continue
+            nom = (p.info["name"] or "?").split("/")[0]
+            if selon == "ram":
+                valeur = p.info["memory_info"].rss / 1e9
+            else:
+                valeur = p.cpu_percent(None)   # mesure depuis l'appel précédent (2 s)
+            totaux[nom] = totaux.get(nom, 0) + valeur
+        except (psutil.Error, AttributeError):
+            continue
+    if not totaux:
+        return None
+    nom = max(totaux, key=totaux.get)
+    return nom, totaux[nom]
+
+
+class Surveillance:
+    """Regarde les capteurs toutes les 2 secondes et dit quand quelque chose cloche.
+
+    points(c)            -> la liste affichée dans l'encart BILAN (niveau, titre, conseil)
+    nouvelles_alertes(c) -> ce qu'il faut annoncer maintenant (une seule fois par problème)
+    """
+
+    def __init__(self, reglages: dict | None = None):
+        self.r = dict(SURVEILLANCE_DEFAUT, **(reglages or {}))
+        self.r["batterie"] = sorted(self.r.get("batterie") or [], reverse=True)
+        self.palier = 0                 # nombre de paliers de batterie déjà annoncés
+        self.dernier_rappel_critique = 0.0
+        self.pleine_annoncee = False
+        self.signales: set[str] = set()
+        self.cpu_haut_depuis: float | None = None
+
+    @property
+    def active(self) -> bool:
+        return bool(self.r.get("active", True))
+
+    def _palier_batterie(self, niveau: int) -> int:
+        return sum(1 for seuil in self.r["batterie"] if niveau <= seuil)
+
+    def points(self, c: dict) -> list[dict]:
+        if not self.active:
+            return []
+        r, pts = self.r, []
+
+        def point(cle, niveau, titre, conseil=""):
+            pts.append({"cle": cle, "niveau": niveau, "titre": titre, "conseil": conseil})
+
+        b = c.get("batterie")
+        if b is not None:
+            palier = self._palier_batterie(b)
+            if not c.get("secteur") and palier:
+                reste = f", ~{duree_lisible(c['autonomie'])} restantes" if c.get("autonomie") else ""
+                if palier >= len(r["batterie"]):
+                    point("batterie", "critique", f"Batterie {b} %{reste}",
+                          "Branche le chargeur tout de suite et sauvegarde ton travail.")
+                else:
+                    point("batterie", "attention", f"Batterie {b} %{reste}", "Branche le chargeur.")
+            elif c.get("secteur") and r.get("batterie_pleine") and b >= r["batterie_pleine"]:
+                point("batterie", "info", f"Batterie pleine ({b} %)", "Tu peux débrancher le chargeur.")
+            elif c.get("secteur"):
+                point("batterie", "info", f"En charge ({b} %)")
+
+        # Processeur : seulement s'il reste chargé longtemps (un pic, c'est normal)
+        if c["cpu"] >= r["cpu"]:
+            self.cpu_haut_depuis = self.cpu_haut_depuis or time.time()
+        else:
+            self.cpu_haut_depuis = None
+        if self.cpu_haut_depuis and time.time() - self.cpu_haut_depuis >= r["cpu_duree"]:
+            gros = plus_gros_processus("cpu")
+            point("cpu", "attention", f"Processeur à {c['cpu']:.0f} % depuis {duree_lisible(int(time.time() - self.cpu_haut_depuis))}",
+                  f"C'est surtout « {gros[0]} » : ferme-le si tu ne t'en sers pas." if gros else
+                  "Ferme les programmes dont tu ne te sers pas.")
+
+        if c["ram"] >= r["ram"]:
+            gros = plus_gros_processus("ram")
+            point("ram", "attention", f"Mémoire vive pleine à {c['ram']:.0f} %",
+                  f"« {gros[0]} » prend {gros[1]:.1f} Go : ferme-le si tu peux.".replace(f"{gros[1]:.1f}", f"{gros[1]:.1f}".replace(".", ",")) if gros else
+                  "Ferme quelques programmes.")
+        if c["disque"] >= r["disque"]:
+            point("disque", "attention", f"Disque plein à {c['disque']:.0f} %",
+                  "Vide la corbeille et le dossier Téléchargements.")
+        t = c.get("temperature")
+        if t is not None and t >= r["temperature"]:
+            point("temperature", "critique" if t >= r["temperature"] + 10 else "attention",
+                  f"Processeur à {t} °C",
+                  "Pose le deck sur une surface dure et dégage les aérations.")
+        if not c.get("reseau"):
+            point("reseau", "info", "Hors ligne", "Je fonctionne quand même : mon modèle est local.")
+        return sorted(pts, key=lambda p: -ORDRE_NIVEAUX[p["niveau"]])
+
+    def nouvelles_alertes(self, c: dict) -> list[tuple[str, str]]:
+        """(niveau, phrase) à annoncer maintenant. Chaque problème n'est signalé qu'une fois,
+        sauf la batterie, qui prévient à chaque palier (et régulièrement quand c'est critique)."""
+        if not self.active:
+            return []
+        annonces = []
+        pts = self.points(c)
+        b = c.get("batterie")
+        if b is not None:
+            if c.get("secteur"):
+                if self.palier:
+                    annonces.append(("info", "Le chargeur est branché, merci. La batterie se recharge."))
+                self.palier = 0
+                pleine = self.r.get("batterie_pleine")
+                if pleine and b >= pleine and not self.pleine_annoncee:
+                    self.pleine_annoncee = True
+                    annonces.append(("info", f"La batterie est chargée à {b} %. Tu peux débrancher le chargeur, si tu veux."))
+            else:
+                self.pleine_annoncee = False
+                palier = self._palier_batterie(b)
+                reste = f" Il me reste environ {duree_lisible(c['autonomie'])}." if c.get("autonomie") else ""
+                critique = palier >= len(self.r["batterie"]) > 0
+                maintenant = time.time()
+                if palier > self.palier or (critique and maintenant - self.dernier_rappel_critique
+                                            >= self.r["rappel_critique_minutes"] * 60):
+                    if critique:
+                        self.dernier_rappel_critique = maintenant
+                        annonces.append(("critique", f"Batterie critique : {b} % !{reste} Branche le deck tout de suite, "
+                                                     "sinon il va s'éteindre. Pense à sauvegarder ton travail."))
+                    elif palier == 1:
+                        annonces.append(("attention", f"Batterie à {b} %.{reste} Je te conseille de brancher le deck."))
+                    else:
+                        annonces.append(("attention", f"Batterie faible : {b} %.{reste} Branche le chargeur bientôt."))
+                self.palier = max(self.palier, palier)   # pas de nouvelle alerte si ça oscille
+        # Le reste : une annonce quand le problème apparaît
+        actuels = {p["cle"]: p for p in pts if p["cle"] != "batterie" and p["niveau"] != "info"}
+        for cle, p in actuels.items():
+            if cle not in self.signales:
+                annonces.append((p["niveau"], f"{p['titre']}. {p['conseil']}".strip()))
+        self.signales = set(actuels)
+        return annonces
 
 
 def salutation() -> str:

@@ -39,7 +39,7 @@ from rich.text import Text
 # Le cerveau partagé : mémoire, capteurs, Ollama… (voir aria_core.py)
 from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        charger_journal, charger_memoire, contient, date_lisible,
-                       detecter_alertes, duree_lisible, lire_capteurs, normaliser,
+                       Surveillance, duree_lisible, lire_capteurs, normaliser,
                        salutation, sauver_journal, sauver_memoire,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
@@ -178,6 +178,29 @@ def tableau_etat(c: dict, largeur_barre: int = 25, compact: bool = False) -> Tab
     return t
 
 
+ICONES_BILAN = {"info": ("ℹ", "cyan"), "attention": ("⚠", "yellow"), "critique": ("✖", "bold red")}
+
+
+def couleur_bilan(points: list[dict]) -> str:
+    niveaux = {p["niveau"] for p in points}
+    return "red" if "critique" in niveaux else "yellow" if "attention" in niveaux else "green"
+
+
+def tableau_bilan(points: list[dict], detail: bool = True) -> Table:
+    """L'encart BILAN : une ligne par point, avec le conseil en dessous."""
+    t = Table.grid(padding=(0, 1))
+    t.add_column(no_wrap=True)
+    t.add_column()
+    if not any(p["niveau"] != "info" for p in points):
+        t.add_row(Text("✔", style=COULEUR_OK), Text("Rien à signaler", style=COULEUR_OK))
+    for p in points:
+        icone, style = ICONES_BILAN[p["niveau"]]
+        t.add_row(Text(icone, style=style), Text(p["titre"], style=style))
+        if p["conseil"] and (detail or p["niveau"] != "info"):
+            t.add_row(Text(""), Text("→ " + p["conseil"], style="dim" if p["niveau"] == "info" else "white"))
+    return t
+
+
 def afficher_etat(c: dict, nom_deck: str) -> None:
     t = tableau_etat(c)
     console.print(Panel(t, title=f"[bold]ÉTAT DE {nom_deck}[/]", border_style="cyan", expand=False))
@@ -225,7 +248,7 @@ class Aria:
         self.config = charger_config()
         self.memoire = charger_memoire()
         self.voix = Voix(self.config, self.memoire)
-        self.alertes_signalees: set[str] = set()
+        self.surveillance = Surveillance(self.config.get("surveillance", {}))
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
         self.cerveau_pret = False
@@ -283,6 +306,7 @@ class Aria:
               "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
              self.cmd_applications),
             (["programmes", "applications", "apps", "logiciels"], self.cmd_programmes),
+            (["bilan", "check up", "checkup", "des conseils", "tes conseils"], self.cmd_bilan),
             (["etat", "statut", "status", "rapport", "diagnostic"], self.cmd_etat),
             (["batterie", "autonomie"], self.cmd_batterie),
             (["temperature", "chauffe"], self.cmd_temperature),
@@ -509,13 +533,27 @@ class Aria:
             self.ecrire_journal()
 
     def verifier_alertes(self, capteurs: dict) -> None:
-        """Signale chaque problème une seule fois (tant qu'il persiste)."""
-        actuelles = detecter_alertes(capteurs)
-        ids = {ident for ident, _ in actuelles}
-        for ident, message in actuelles:
-            if ident not in self.alertes_signalees:
-                self.voix.alerte(message)
-        self.alertes_signalees = ids
+        """Le bilan surveillé : chaque problème est annoncé une fois, avec un conseil
+        (la batterie prévient à chaque palier, voir Surveillance dans aria_core.py)."""
+        for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
+            if niveau == "info":
+                self.voix.parler(message, style=COULEUR_OK)
+                continue
+            self.voix.alerte(message)
+            self.notifier(message, critique=niveau == "critique")
+
+    def notifier(self, message: str, critique: bool = False) -> None:
+        """Notification du bureau : on la voit même si la fenêtre d'ARIA est cachée."""
+        if not self.surveillance.r.get("notification", True) or not shutil.which("notify-send"):
+            return
+        try:
+            subprocess.Popen(["notify-send", "-a", self.config["nom_ia"], "-u",
+                              "critical" if critique else "normal", "-i",
+                              "battery-caution" if "atterie" in message else "dialog-warning",
+                              f"{self.config['nom_ia']} — bilan", message],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
     # ---------------- commandes ----------------
 
@@ -525,6 +563,7 @@ class Aria:
         t.add_column()
         t.add_row("visite", "Visite guidée du cyberdeck")
         t.add_row("état", "Rapport complet du système")
+        t.add_row("bilan", "Ce qui demande ton attention, avec mes conseils (F7)")
         t.add_row("programmes", "Liste des programmes installés")
         t.add_row("lancer <nom|n°>", "Démarrer un programme")
         t.add_row("batterie, température, mémoire…", "Questions sur le matériel")
@@ -574,10 +613,31 @@ class Aria:
     def cmd_etat(self, _phrase: str) -> None:
         c = lire_capteurs()
         afficher_etat(c, self.config["nom_deck"])
-        if detecter_alertes(c):
+        if any(p["niveau"] != "info" for p in self.surveillance.points(c)):
             self.voix.parler("Certains points demandent ton attention.", style="yellow")
         else:
             self.voix.parler("Tous les systèmes sont nominaux.", style=COULEUR_OK)
+
+    def cmd_bilan(self, _phrase: str) -> None:
+        """Le bilan : ce qui demande ton attention, et quoi faire."""
+        c = lire_capteurs()
+        console.print(Panel(tableau_bilan(self.surveillance.points(c), detail=True),
+                            title="[bold]BILAN[/]", border_style=couleur_bilan(self.surveillance.points(c)),
+                            expand=False))
+        soucis = [p for p in self.surveillance.points(c) if p["niveau"] != "info"]
+        if not soucis:
+            morceaux = []
+            if c["batterie"] is not None:
+                morceaux.append(f"batterie à {c['batterie']} %" + (", en charge" if c["secteur"] else ""))
+            morceaux.append(f"processeur à {c['cpu']:.0f} %")
+            if c["temperature"] is not None:
+                morceaux.append(f"{c['temperature']} °C")
+            self.voix.parler(f"Bilan : tout va bien. {', '.join(morceaux).capitalize()}.", style=COULEUR_OK)
+            return
+        phrases = [f"{p['titre']}. {p['conseil']}".strip().replace("~", "environ ") for p in soucis]
+        intro = "Un point demande ton attention." if len(soucis) == 1 else \
+            f"{len(soucis)} points demandent ton attention."
+        self.voix.parler(intro + " " + " ".join(phrases), style="yellow")
 
     def cmd_programmes(self, _phrase: str) -> None:
         t = Table(border_style="cyan")
@@ -720,11 +780,10 @@ class Aria:
         elif c["secteur"]:
             self.voix.parler(f"Batterie à {c['batterie']} %, en charge sur le secteur.")
         else:
-            bat = psutil.sensors_battery()
-            reste = ""
-            if bat and bat.secsleft not in (psutil.POWER_TIME_UNLIMITED, psutil.POWER_TIME_UNKNOWN):
-                reste = f" Autonomie estimée : {duree_lisible(bat.secsleft)}."
-            self.voix.parler(f"Batterie à {c['batterie']} %.{reste}")
+            reste = f" Autonomie estimée : {duree_lisible(c['autonomie'])}." if c["autonomie"] else ""
+            seuils = self.surveillance.r["batterie"]
+            conseil = " Je te conseille de brancher le deck." if seuils and c["batterie"] <= seuils[0] else ""
+            self.voix.parler(f"Batterie à {c['batterie']} %.{reste}{conseil}")
 
     def cmd_temperature(self, _phrase: str) -> None:
         t = lire_capteurs()["temperature"]

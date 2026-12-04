@@ -207,6 +207,14 @@ class AriaApp(App):
         height: auto;
         padding: 0 1;
     }
+    #bilan {
+        border: round #7fe07f;
+        border-title-color: #7fe07f;
+        height: auto;
+        padding: 0 1;
+    }
+    #bilan.attention { border: round #ffcb6b; border-title-color: #ffcb6b; }
+    #bilan.critique { border: round #ff5370; border-title-color: #ff5370; }
     #programmes {
         border: round #c792ea;
         border-title-color: #c792ea;
@@ -244,6 +252,7 @@ class AriaApp(App):
         Binding("f2", "commande('état')", "État"),
         Binding("f3", "commande('journal')", "Journal"),
         Binding("f4", "commande('mes applications')", "Applications"),
+        Binding("f7", "commande('bilan')", "Bilan"),
     ]
 
     def __init__(self):
@@ -274,6 +283,9 @@ class AriaApp(App):
                 etat = Static("Lecture des capteurs…", id="etat")
                 etat.border_title = "ÉTAT DU DECK"
                 yield etat
+                bilan = Static("…", id="bilan")
+                bilan.border_title = "BILAN"
+                yield bilan
                 with Vertical(id="programmes") as boite:
                     boite.border_title = "PROGRAMMES"
                     for i, p in enumerate(self.moteur.config["programmes"], 1):
@@ -389,15 +401,22 @@ class AriaApp(App):
         def travail():
             try:
                 c = aria_core.lire_capteurs()
-                self.depuis_moteur(self.afficher_capteurs, c)
+                points = self.moteur.surveillance.points(c)
+                self.depuis_moteur(self.afficher_capteurs, c, points)
                 self.file.put((CAPTEURS, c))   # alertes, même quand on ne tape rien
             finally:
                 self.capteurs_en_cours = False
 
         threading.Thread(target=travail, daemon=True).start()
 
-    def afficher_capteurs(self, c: dict) -> None:
+    def afficher_capteurs(self, c: dict, points: list[dict]) -> None:
         self.query_one("#etat", Static).update(aria.tableau_etat(c, largeur_barre=14, compact=True))
+        bilan = self.query_one("#bilan", Static)
+        bilan.display = self.moteur.surveillance.active
+        bilan.update(aria.tableau_bilan(points, detail=False))
+        couleur = aria.couleur_bilan(points)
+        bilan.set_class(couleur == "yellow", "attention")
+        bilan.set_class(couleur == "red", "critique")
 
     # -- événements ------------------------------------------------------------
     @on(Input.Submitted, "#saisie")
