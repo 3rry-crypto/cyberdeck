@@ -33,7 +33,7 @@ python3 aria_tui.py
 ```
 
 Discussion à gauche, état du deck en direct et programmes cliquables à droite.
-Raccourcis : F1 aide, F2 état, F3 journal, F5 parler au micro, F6 vérification on/off, Ctrl+L effacer, Ctrl+Q mettre en veille,
+Raccourcis : F1 aide, F2 état, F3 journal, F4 mes applications, F5 parler au micro, F6 vérification on/off, Ctrl+L effacer, Ctrl+Q mettre en veille,
 Échap pour afficher d'un coup la phrase qu'ARIA est en train d'écrire (et la faire taire).
 `python3 aria_tui.py --rapide` désactive l'effet machine à écrire.
 `aria.py` reste disponible comme interface de secours (mêmes commandes, même mémoire).
@@ -216,6 +216,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.13.1** : bouton « Mes applications » (F4) dans l'encart PROGRAMMES.
 - **v0.13** : fermer une application, Wi-Fi et mode avion, Bluetooth, capture d'écran.
 - **v0.12** : lancer les applications installées (fiches .desktop du menu KDE), avec confirmation ;
   commande « mes applications ».

@@ -224,6 +224,7 @@ class AriaApp(App):
         text-style: bold;
     }
     #programmes Button:hover { background: #1e6f86; color: #ffffff; }
+    #cmd-mes-applications { background: #10202a; color: #9ad7a8; }
     #raccourcis { height: auto; margin: 1 0; }
     #ecouter { width: 1fr; height: 1; border: none; margin: 0 0 1 0;
         background: #0d2a1a; color: #7fe07f; text-style: bold; }
@@ -242,6 +243,7 @@ class AriaApp(App):
         Binding("f1", "commande('aide')", "Aide"),
         Binding("f2", "commande('état')", "État"),
         Binding("f3", "commande('journal')", "Journal"),
+        Binding("f4", "commande('mes applications')", "Applications"),
     ]
 
     def __init__(self):
@@ -276,6 +278,8 @@ class AriaApp(App):
                     boite.border_title = "PROGRAMMES"
                     for i, p in enumerate(self.moteur.config["programmes"], 1):
                         yield Button(f"{i}. {p['nom']}", id=f"prog-{i}", tooltip=p["description"])
+                    yield Button("▦ Mes applications (F4)", id="cmd-mes-applications",
+                                 tooltip="Toutes les applications installées que je peux lancer")
                     with Horizontal(id="raccourcis"):
                         yield Button("Visite", id="cmd-visite")
                         yield Button("Journal", id="cmd-journal")
@@ -419,7 +423,7 @@ class AriaApp(App):
         if ident.startswith("prog-"):
             self.envoyer(f"lancer {ident.split('-')[1]}")
         elif ident.startswith("cmd-"):
-            self.envoyer(ident[4:])
+            self.envoyer(ident[4:].replace("-", " "))   # cmd-mes-applications -> « mes applications »
         elif ident == "ecouter":
             self.action_ecouter()
         self.query_one("#saisie", Input).focus()
