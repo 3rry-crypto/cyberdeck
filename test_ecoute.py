@@ -4,6 +4,9 @@ Diagnostic complet de l'écoute d'ARIA : micro → enregistrement → Whisper.
 
     python3 test_ecoute.py             nouvel enregistrement
     python3 test_ecoute.py --rejouer   retranscrit le dernier enregistrement (pour comparer)
+    python3 test_ecoute.py --rejouer --modele medium
+                                       essaie un autre modèle Whisper sur le même son
+                                       (tiny, base, small, medium ; téléchargé la 1re fois)
 
 1. Appuie sur Entrée, dis une phrase (« Quelle heure est-il ? »), appuie sur Entrée.
 2. L'outil te fait réécouter l'enregistrement : tu entends ce qu'ARIA a entendu.
@@ -35,6 +38,21 @@ probleme = ecoute.attendre_chargement()
 if probleme:
     sys.exit(f"   ✘ {probleme}")
 print(f"   ✔ modèle « {ecoute.modele} », enregistreur « {ecoute.enregistreur} »")
+
+if "--modele" in sys.argv:
+    autre = sys.argv[sys.argv.index("--modele") + 1]
+    if autre != ecoute.modele:
+        tailles = {"tiny": "75 Mo", "base": "145 Mo", "small": "480 Mo", "medium": "1,5 Go"}
+        print(f"   Chargement de « {autre} » (la 1re fois, téléchargement de ~{tailles.get(autre, '?')} :"
+              " ça peut prendre plusieurs minutes sans rien afficher)…")
+        import os
+        os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+        from faster_whisper import WhisperModel
+        t = time.time()
+        ecoute._whisper = WhisperModel(autre, device="cpu", compute_type="int8",
+                                       download_root=str(aria_voix.DOSSIER_MODELES / "whisper"))
+        ecoute.modele = autre
+        print(f"   ✔ modèle « {autre} » prêt ({time.time() - t:.0f} s)")
 
 fichier = DOSSIER_MEMOIRE / "test_ecoute.wav"
 if "--rejouer" in sys.argv:
@@ -69,7 +87,7 @@ print("── 3/4 · Réécoute (ce qu'ARIA a entendu)")
 subprocess.run(["aplay", "-q", str(fichier)])
 print(f"   (fichier : {fichier})")
 
-print("── 4/4 · Transcription (3 réglages, du plus rapide au plus précis)")
+print(f"── 4/4 · Transcription avec « {ecoute.modele} » (3 réglages, du plus rapide au plus précis)")
 utilisateur = "opérateur"
 try:
     utilisateur = json.loads((DOSSIER_MEMOIRE / "memoire.json").read_text(encoding="utf-8")).get("utilisateur") or utilisateur

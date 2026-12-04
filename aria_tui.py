@@ -287,6 +287,17 @@ class AriaApp(App):
         threading.Thread(target=self.boucle_moteur, daemon=True).start()
         self.rafraichir_capteurs()
         self.set_interval(2, self.rafraichir_capteurs)
+        if self.moteur.voix_active:
+            self._surveillance_ecoute = self.set_interval(0.5, self.annoncer_ecoute_prete)
+
+    def annoncer_ecoute_prete(self) -> None:
+        """Whisper se charge en arrière-plan (quelques secondes) : on prévient quand c'est prêt."""
+        ecoute = self.moteur.ecoute
+        if ecoute.prete or (ecoute.probleme and ecoute.probleme != "pas encore chargée"):
+            self._surveillance_ecoute.stop()
+            if ecoute.prete:
+                self.ecrire(Text("🎙 Écoute prête : F5 pour me parler, F5 (ou Entrée) quand tu as fini.",
+                                 style="green"))
 
     # -- appels depuis le moteur (autre fil) ---------------------------------
     def depuis_moteur(self, fonction, *args) -> None:
@@ -442,7 +453,11 @@ class AriaApp(App):
             self.envoyer("", afficher=False)   # = Entrée : fin de l'enregistrement
             return
         if self.ecoute_demandee:
-            return  # déjà demandé : ARIA finit ce qu'elle faisait, puis écoute
+            # Déjà demandé, mais l'écoute n'a pas encore commencé (Whisper se charge,
+            # ou ARIA finit sa phrase) : on le dit au lieu d'ignorer la touche.
+            self.activite("[yellow]⟳ Patiente : l'écoute n'a pas encore commencé. "
+                          "Parle quand tu vois « 🎙 Je t'écoute ».[/]")
+            return
         self.ecoute_demandee = True
         self.passer_ecriture.set()
         self.moteur.parole.taire()
