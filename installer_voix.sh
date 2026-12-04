@@ -52,7 +52,10 @@ else
 fi
 
 echo "── 4/5 · Reconnaissance vocale : Whisper « $WHISPER »"
-.venv/bin/python - "$MODELES/whisper" "$WHISPER" <<'PY'
+echo "   Téléchargement depuis Hugging Face (~250 Mo pour base, ~480 Mo pour small)."
+echo "   Ça peut prendre plusieurs minutes sans rien afficher : laisse tourner."
+# Hugging Face affiche sinon un avertissement sur HF_TOKEN : inutile ici, aucun compte n'est nécessaire.
+HF_HUB_VERBOSITY=error HF_HUB_DISABLE_TELEMETRY=1 .venv/bin/python - "$MODELES/whisper" "$WHISPER" <<'PY'
 import sys
 from faster_whisper import WhisperModel
 WhisperModel(sys.argv[2], device="cpu", compute_type="int8", download_root=sys.argv[1])
