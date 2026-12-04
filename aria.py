@@ -8,6 +8,9 @@ ARIA — IA domestique du cyberdeck (prototype niveaux 1 + 2 + 3).
   Niveau 3 : conversation libre grâce à un modèle de langage local (Ollama).
              Si Ollama n'est pas lancé, ARIA continue de marcher en mode 1 + 2.
 
+Ce fichier gère l'affichage dans le terminal ; le « cerveau » (mémoire, capteurs,
+modèle local) est dans aria_core.py.
+
 Fonctionne entièrement hors ligne.
 Dépendances : rich, psutil  (sudo apt install python3-rich python3-psutil)
 Niveau 3    : Ollama + un modèle  (ollama pull llama3.2:3b)
@@ -16,19 +19,14 @@ Lancement : python3 aria.py            (avec animations)
             python3 aria.py --rapide   (sans animations)
 """
 
-import json
 import re
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
 import time
-import unicodedata
-import urllib.error
-import urllib.request
 from datetime import datetime
-from pathlib import Path
+from itertools import chain
 
 import psutil
 from rich.console import Console
@@ -37,72 +35,22 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-# --------------------------------------------------------------------------
-# Configuration et mémoire
-# --------------------------------------------------------------------------
+# Le cerveau partagé : mémoire, capteurs, Ollama… (voir aria_core.py)
+from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
+                       charger_journal, charger_memoire, contient, date_lisible,
+                       detecter_alertes, duree_lisible, lire_capteurs, normaliser,
+                       salutation, sauver_journal, sauver_memoire)
 
-DOSSIER = Path(__file__).resolve().parent
-FICHIER_CONFIG = DOSSIER / "config.json"
-DOSSIER_MEMOIRE = Path.home() / ".config" / "cyberdeck"
-FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
-FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
-TAILLE_MAX_JOURNAL = 100  # entrées conservées au maximum
+# --------------------------------------------------------------------------
+# Couleurs et console
+# --------------------------------------------------------------------------
 
 COULEUR_IA = "bold cyan"
 COULEUR_ALERTE = "bold red"
 COULEUR_OK = "green"
 
-VERSION = "0.6"
-
 console = Console()
 RAPIDE = "--rapide" in sys.argv
-
-
-def charger_config() -> dict:
-    with open(FICHIER_CONFIG, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def charger_memoire() -> dict:
-    """La mémoire persiste entre les démarrages (nom de l'utilisateur, etc.)."""
-    if FICHIER_MEMOIRE.exists():
-        try:
-            return json.loads(FICHIER_MEMOIRE.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            pass
-    return {"utilisateur": None, "demarrages": 0, "dernier_demarrage": None}
-
-
-def charger_journal() -> list[dict]:
-    """Le journal : un résumé par session de discussion, du plus ancien au plus récent."""
-    if FICHIER_JOURNAL.exists():
-        try:
-            return json.loads(FICHIER_JOURNAL.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            pass
-    return []
-
-
-def sauver_journal(journal: list[dict]) -> None:
-    DOSSIER_MEMOIRE.mkdir(parents=True, exist_ok=True)
-    FICHIER_JOURNAL.write_text(
-        json.dumps(journal[-TAILLE_MAX_JOURNAL:], indent=2, ensure_ascii=False), encoding="utf-8"
-    )
-
-
-def date_lisible(iso: str) -> str:
-    """'2026-12-03T22:30' -> '03/12/2026'"""
-    try:
-        return datetime.fromisoformat(iso).strftime("%d/%m/%Y")
-    except (TypeError, ValueError):
-        return "date inconnue"
-
-
-def sauver_memoire(memoire: dict) -> None:
-    DOSSIER_MEMOIRE.mkdir(parents=True, exist_ok=True)
-    FICHIER_MEMOIRE.write_text(
-        json.dumps(memoire, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
 
 
 # --------------------------------------------------------------------------
@@ -140,6 +88,25 @@ class Voix:
             time.sleep(vitesse * (6 if lettre in ".!?" else 1))
         console.print()
 
+    def parler_flux(self, morceaux, style: str = "white") -> str:
+        """Affiche une réponse qui arrive morceau par morceau (streaming du modèle),
+        avec le même effet machine à écrire. Renvoie le texte complet."""
+        console.print(f"[{COULEUR_IA}]{self.config['nom_ia']} ›[/] ", end="")
+        vitesse = 0 if RAPIDE else self.config.get("vitesse_texte", 0.02)
+        texte = ""
+        try:
+            for morceau in morceaux:
+                texte += morceau
+                if not vitesse:
+                    console.print(morceau, style=style, end="", markup=False, highlight=False)
+                    continue
+                for lettre in morceau:
+                    console.print(lettre, style=style, end="", markup=False, highlight=False)
+                    time.sleep(vitesse * (6 if lettre in ".!?" else 1))
+        finally:
+            console.print()  # même si la réponse est coupée (Ctrl+C, erreur)
+        return texte
+
     def alerte(self, texte: str) -> None:
         self.parler("⚠ " + texte, style=COULEUR_ALERTE)
 
@@ -152,66 +119,6 @@ def pause(secondes: float) -> None:
 # --------------------------------------------------------------------------
 # Niveau 2 : capteurs du système
 # --------------------------------------------------------------------------
-
-def lire_capteurs() -> dict:
-    """Lit l'état réel de la machine. Chaque capteur peut être absent (None)."""
-    c = {}
-
-    c["cpu"] = psutil.cpu_percent(interval=0.3)
-    c["ram"] = psutil.virtual_memory().percent
-    c["disque"] = psutil.disk_usage("/").percent
-
-    bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
-    c["batterie"] = round(bat.percent) if bat else None
-    c["secteur"] = bat.power_plugged if bat else None
-
-    c["temperature"] = None
-    try:
-        temps = psutil.sensors_temperatures()
-        for nom in ("coretemp", "k10temp", "acpitz", "cpu_thermal"):
-            if temps.get(nom):
-                c["temperature"] = round(max(t.current for t in temps[nom]))
-                break
-    except (AttributeError, OSError):
-        pass
-
-    c["reseau"] = None
-    for interface, adresses in psutil.net_if_addrs().items():
-        if interface == "lo":
-            continue
-        stats = psutil.net_if_stats().get(interface)
-        for a in adresses:
-            if a.family == socket.AF_INET and stats and stats.isup:
-                c["reseau"] = f"{interface} ({a.address})"
-                break
-        if c["reseau"]:
-            break
-
-    c["allume_depuis"] = int(time.time() - psutil.boot_time())
-    return c
-
-
-def duree_lisible(secondes: int) -> str:
-    h, reste = divmod(secondes, 3600)
-    m = reste // 60
-    return f"{h} h {m:02d} min" if h else f"{m} min"
-
-
-def detecter_alertes(c: dict) -> list[tuple[str, str]]:
-    """Renvoie une liste (identifiant, message) des problèmes détectés."""
-    alertes = []
-    if c["batterie"] is not None and not c["secteur"]:
-        if c["batterie"] <= 10:
-            alertes.append(("bat10", "Batterie critique : {}% ! Branche le deck immédiatement.".format(c["batterie"])))
-        elif c["batterie"] <= 20:
-            alertes.append(("bat20", "Batterie faible : {}%. Pense à brancher le deck.".format(c["batterie"])))
-    if c["ram"] >= 90:
-        alertes.append(("ram", "La mémoire vive est presque pleine ({}%). Ferme quelques programmes.".format(c["ram"])))
-    if c["disque"] >= 90:
-        alertes.append(("disque", "Le disque est presque plein ({}%).".format(c["disque"])))
-    if c["temperature"] is not None and c["temperature"] >= 85:
-        alertes.append(("temp", "Le processeur chauffe : {} °C. Vérifie la ventilation.".format(c["temperature"])))
-    return alertes
 
 
 def barre(pourcentage: float, inverse: bool = False, largeur: int = 25) -> ProgressBar:
@@ -290,179 +197,6 @@ def sequence_boot(config: dict) -> dict:
     console.print()
     return capteurs
 
-
-def salutation() -> str:
-    h = datetime.now().hour
-    return "Bonjour" if 5 <= h < 18 else "Bonsoir"
-
-
-# --------------------------------------------------------------------------
-# Niveau 3 : le "cerveau" (modèle de langage local via Ollama)
-# --------------------------------------------------------------------------
-
-class CerveauIndisponible(Exception):
-    pass
-
-
-class Cerveau:
-    """Discute avec Ollama (http://localhost:11434) sans bibliothèque externe."""
-
-    def __init__(self, reglages: dict):
-        self.actif = reglages.get("active", False)
-        self.modele = reglages.get("modele", "llama3.2:3b")
-        self.adresse = reglages.get("adresse", "http://localhost:11434").rstrip("/")
-        self.souvenirs = reglages.get("souvenirs", 6)          # échanges retenus
-        self.longueur_max = reglages.get("longueur_max", 200)  # tokens par réponse
-        self.souvenirs_long_terme = reglages.get("souvenirs_long_terme", 5)  # entrées du journal relues
-        self.historique: list[dict] = []   # mémoire courte (fil de la conversation)
-        self.session: list[dict] = []      # toute la session, pour le journal
-
-    def _requete(self, chemin: str, donnees: dict | None = None, delai: float = 180) -> dict:
-        url = self.adresse + chemin
-        corps = json.dumps(donnees).encode("utf-8") if donnees is not None else None
-        req = urllib.request.Request(url, data=corps,
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=delai) as rep:
-                return json.loads(rep.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            raise CerveauIndisponible(f"erreur Ollama {e.code}") from e
-        except (urllib.error.URLError, OSError) as e:
-            raise CerveauIndisponible("Ollama ne répond pas") from e
-
-    def diagnostic(self) -> str | None:
-        """None si tout va bien, sinon un message expliquant le problème."""
-        if not self.actif:
-            return "désactivé dans config.json"
-        try:
-            modeles = [m["name"] for m in self._requete("/api/tags", delai=5).get("models", [])]
-        except CerveauIndisponible as e:
-            return f"Ollama injoignable à {self.adresse} ({e.__cause__ or e}). Essayez : ollama serve"
-        if self.modele not in modeles and f"{self.modele}:latest" not in modeles:
-            installes = ", ".join(modeles) or "aucun"
-            return (f"modèle « {self.modele} » absent (installés : {installes}). "
-                    f"Essayez : ollama pull {self.modele}")
-        return None
-
-    def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict,
-                       journal: list[dict] | None = None, premiere_activation: str | None = None) -> str:
-        programmes = ", ".join(f"{p['nom']} ({p['description']})" for p in config["programmes"])
-        batterie = f"{capteurs['batterie']} %" if capteurs["batterie"] is not None else "non détectée"
-        perso = config.get("personnalite", {})
-        histoire = " ".join(perso.get("histoire", []))
-        for cle, valeur in (("{ia}", config["nom_ia"]), ("{deck}", config["nom_deck"]),
-                            ("{utilisateur}", utilisateur)):
-            histoire = histoire.replace(cle, valeur)
-
-        # Mémoire à long terme : la date de naissance et les derniers souvenirs
-        souvenirs = ""
-        if premiere_activation:
-            souvenirs += f"Date de ta toute première activation : {date_lisible(premiere_activation)}.\n"
-        recents = (journal or [])[-self.souvenirs_long_terme:] if self.souvenirs_long_terme else []
-        if recents:
-            souvenirs += ("Tes souvenirs des conversations précédentes, extraits de ton journal "
-                          "(du plus ancien au plus récent) :\n")
-            souvenirs += "".join(f"- {date_lisible(e['date'])} : {e['resume']}\n" for e in recents)
-            souvenirs += ("Utilise ces souvenirs naturellement quand c'est pertinent. Ce sont tes SEULS "
-                          "souvenirs : ne mentionne jamais un événement passé qui n'y est pas écrit. "
-                          "Les programmes disponibles ne sont pas des souvenirs.\n")
-        else:
-            souvenirs += "Ton journal est encore vide : tu n'as aucun souvenir de conversations précédentes.\n"
-
-        return (
-            f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
-            f"« {config['nom_deck']} », un ordinateur portable sous Kubuntu au style cyberpunk. "
-            "Tu es de genre féminin : accorde toujours au féminin ce qui parle de toi "
-            "(« enchantée », « ravie », « prête »). "
-            f"Ton opérateur s'appelle {utilisateur}. Tu es son guide : {perso.get('caractere', 'calme et serviable')}. "
-            f"{'Tu le tutoies toujours.' if perso.get('tutoiement', True) else 'Tu le vouvoies toujours.'} "
-            "Réponds TOUJOURS en français correct, en 1 à 3 phrases courtes, sans listes ni mise en forme. "
-            "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
-            f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
-            "RÈGLE IMPORTANTE : n'invente jamais de faits sur toi, ton nom, ton créateur, le deck ou "
-            "le monde réel. Si on te demande quelque chose que tu ne sais pas, dis-le franchement, "
-            "avec un peu d'humour si tu veux.\n"
-            f"{souvenirs}"
-            f"État actuel du deck : processeur {capteurs['cpu']:.0f} %, mémoire {capteurs['ram']:.0f} %, "
-            f"disque {capteurs['disque']:.0f} %, batterie {batterie}, "
-            f"température du processeur {str(capteurs['temperature']) + ' °C' if capteurs['temperature'] is not None else 'inconnue'}, "
-            f"réseau {'connecté' if capteurs['reseau'] else 'hors ligne'}, "
-            f"date et heure {datetime.now():%d/%m/%Y %H:%M}.\n"
-            f"Programmes disponibles : {programmes}. "
-            "Pour en lancer un, l'opérateur doit taper « lancer » suivi du nom. "
-            "Commandes utiles : aide, visite, état, programmes, journal, quitter."
-        )
-
-    def demander(self, question: str, systeme: str) -> str:
-        messages = [{"role": "system", "content": systeme}]
-        messages += self.historique
-        messages.append({"role": "user", "content": question})
-        rep = self._requete("/api/chat", {
-            "model": self.modele,
-            "messages": messages,
-            "stream": False,
-            "options": {"num_predict": self.longueur_max, "temperature": 0.5},
-        })
-        texte = rep.get("message", {}).get("content", "").strip()
-        if not texte:
-            raise CerveauIndisponible("réponse vide")
-        # Mémoire courte de la conversation
-        self.historique += [{"role": "user", "content": question},
-                            {"role": "assistant", "content": texte}]
-        self.historique = self.historique[-2 * self.souvenirs:]
-        self.session.append({"question": question, "reponse": texte})
-        return texte
-
-    def oublier(self) -> None:
-        self.historique.clear()
-
-    def resumer_session(self, nom_ia: str, utilisateur: str) -> str | None:
-        """Résumé factuel de la session pour le journal.
-        On ne donne au modèle QUE les messages de l'utilisateur : ainsi, une éventuelle
-        invention d'ARIA pendant la discussion ne peut pas entrer dans sa mémoire."""
-        if not self.session:
-            return None
-        messages = "\n".join(f"- {e['question']}" for e in self.session[-20:])
-        consigne = (
-            f"Voici les messages que {utilisateur} a écrits aujourd'hui à son IA :\n{messages}\n\n"
-            "Résume-les en UNE ou DEUX phrases factuelles, en français, qui commencent par "
-            f"« {utilisateur} m'a ». Cite les sujets concrets (noms, projets, demandes, informations "
-            f"que {utilisateur} a données sur lui-même).\n"
-            "Interdits : les adjectifs pour le décrire, les sentiments, les suppositions, et tout ce "
-            "qui n'est pas écrit dans les messages.\n\n"
-            "Exemple de messages :\n- Je m'appelle Léo et je suis en 1re\n- Tu peux m'aider pour "
-            "mon exposé sur les volcans ?\n- Quelle heure est-il ?\n"
-            "Exemple de résumé : Léo m'a dit qu'il était en 1re et m'a demandé de l'aide pour son "
-            "exposé sur les volcans.\n\n"
-            "Réponds uniquement avec le résumé."
-        )
-        rep = self._requete("/api/chat", {
-            "model": self.modele,
-            "messages": [{"role": "user", "content": consigne}],
-            "stream": False,
-            "options": {"num_predict": 100, "temperature": 0.1},
-        })
-        texte = rep.get("message", {}).get("content", "").strip().strip('"«» ')
-        return texte or None
-
-
-# --------------------------------------------------------------------------
-# Niveau 1 : compréhension par mots-clés
-# --------------------------------------------------------------------------
-
-def normaliser(texte: str) -> str:
-    """'Quelle Température ?' -> 'quelle temperature'"""
-    texte = unicodedata.normalize("NFD", texte.lower())
-    texte = "".join(ch for ch in texte if unicodedata.category(ch) != "Mn")
-    for signe in "?!.,;:'’-":
-        texte = texte.replace(signe, " ")
-    return " ".join(texte.split())
-
-
-def contient(phrase: str, mots: list[str]) -> bool:
-    """Vrai si un des mots-clés apparaît dans la phrase (mots entiers)."""
-    bordee = f" {phrase} "
-    return any(f" {m} " in bordee for m in mots)
 
 
 class Aria:
@@ -628,18 +362,23 @@ class Aria:
             self.config, self.memoire.get("utilisateur") or "opérateur", lire_capteurs(),
             journal=self.journal, premiere_activation=self.memoire.get("premiere_activation"),
         )
+        flux = self.cerveau.demander_flux(original, systeme)
         try:
+            # L'indicateur « analyse… » reste affiché jusqu'au PREMIER morceau de réponse
+            # (c'est là que le modèle met le plus de temps), puis ARIA parle au fil de l'eau.
             with console.status(f"[cyan]⟳ {self.config['nom_ia']} analyse ta demande…[/]  "
                                 "[dim](Ctrl+C pour annuler)[/]", spinner="dots"):
-                reponse = self.cerveau.demander(original, systeme)
+                premier = next(flux, None)
+            if premier is None:
+                raise CerveauIndisponible("réponse vide")
+            self.voix.parler_flux(chain([premier], flux))
         except KeyboardInterrupt:
             self.voix.parler("Réflexion annulée.", style="dim")
-            return
         except CerveauIndisponible as e:
             self.cerveau_pret = False
             self.voix.alerte(f"Mon module de réflexion ne répond plus ({e}).")
-            return
-        self.voix.parler(reponse, brut=True)
+        finally:
+            flux.close()  # coupe la connexion à Ollama si la réponse a été interrompue
 
     def verifier_alertes(self, capteurs: dict) -> None:
         """Signale chaque problème une seule fois (tant qu'il persiste)."""

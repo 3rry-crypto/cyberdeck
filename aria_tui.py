@@ -2,11 +2,12 @@
 """
 ARIA — interface Textual (plein terminal, souris, état en direct).
 
-Réutilise toute l'intelligence d'aria.py : commandes, mémoire, journal, modèle local.
-Seul l'affichage change. aria.py reste utilisable seul, en secours.
+Réutilise toute l'intelligence d'aria.py et d'aria_core.py : commandes, mémoire,
+journal, modèle local. Seul l'affichage change. aria.py reste utilisable seul, en secours.
 
 Dépendances : sudo apt install python3-textual   (en plus de python3-rich python3-psutil)
-Lancement   : python3 aria_tui.py
+Lancement   : python3 aria_tui.py            (effet machine à écrire, Échap pour le passer)
+              python3 aria_tui.py --rapide   (texte affiché d'un bloc)
 
 Fonctionnement : un « moteur » (fil d'exécution séparé) fait tourner ARIA comme dans
 aria.py ; tout ce qu'elle affiche est redirigé vers la fenêtre de discussion. Ainsi
@@ -32,6 +33,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Footer, Header, Input, RichLog, Static
 
 import aria
+import aria_core
 
 # --------------------------------------------------------------------------
 # Pont entre le moteur d'ARIA (fil séparé) et l'interface
@@ -105,7 +107,11 @@ class ConsoleTUI:
 
 
 class VoixTUI(aria.Voix):
-    """Même voix qu'aria.py, mais la phrase s'affiche d'un bloc dans la discussion."""
+    """Même voix qu'aria.py, avec l'effet machine à écrire.
+
+    La phrase en cours d'écriture s'affiche dans une ligne « en direct » sous la
+    discussion ; une fois terminée, elle rejoint l'historique. Échap affiche la
+    suite d'un coup."""
 
     def __init__(self, config, memoire, app: "AriaApp"):
         super().__init__(config, memoire)
@@ -114,8 +120,31 @@ class VoixTUI(aria.Voix):
     def parler(self, texte: str, style: str = "white", brut: bool = False) -> None:
         if not brut:
             texte = self.remplir(texte)
-        ligne = Text.assemble((f"{self.config['nom_ia']} › ", aria.COULEUR_IA), (texte, style))
-        self.app.depuis_moteur(self.app.ecrire, ligne)
+        self.parler_flux([texte], style=style)
+
+    def parler_flux(self, morceaux, style: str = "white") -> str:
+        prefixe = (f"{self.config['nom_ia']} › ", aria.COULEUR_IA)
+        vitesse = 0 if aria.RAPIDE else self.config.get("vitesse_texte", 0.02)
+        self.app.passer_ecriture.clear()
+        texte = ""
+        try:
+            for morceau in morceaux:
+                if not vitesse or self.app.passer_ecriture.is_set():
+                    texte += morceau
+                    self.app.depuis_moteur(self.app.ligne_en_cours, Text.assemble(prefixe, (texte, style)))
+                    continue
+                for i, lettre in enumerate(morceau):
+                    if self.app.passer_ecriture.is_set():  # Échap : le reste d'un coup
+                        texte += morceau[i:]
+                        break
+                    texte += lettre
+                    self.app.depuis_moteur(self.app.ligne_en_cours, Text.assemble(prefixe, (texte, style)))
+                    time.sleep(vitesse * (6 if lettre in ".!?" else 1))
+        finally:
+            # La phrase terminée (ou coupée) passe dans l'historique de la discussion.
+            self.app.depuis_moteur(self.app.ligne_en_cours, None)
+            self.app.depuis_moteur(self.app.ecrire, Text.assemble(prefixe, (texte, style)))
+        return texte
 
 
 class AriaTUI(aria.Aria):
@@ -153,6 +182,7 @@ class AriaApp(App):
         scrollbar-size-vertical: 1;
         padding: 0 1;
     }
+    #en-cours { height: auto; padding: 0 2; display: none; }
     #activite { height: 1; color: #c792ea; padding: 0 2; }
     #saisie { border: tall #1e6f86; background: #0b1420; }
     #saisie:focus { border: tall #3ee6ff; }
@@ -191,6 +221,7 @@ class AriaApp(App):
     BINDINGS = [
         Binding("ctrl+q", "quitter", "Mettre en veille", priority=True),
         Binding("ctrl+l", "effacer", "Effacer l'écran"),
+        Binding("escape", "passer", "Passer l'animation", show=False),
         Binding("f1", "commande('aide')", "Aide"),
         Binding("f2", "commande('état')", "État"),
         Binding("f3", "commande('journal')", "Journal"),
@@ -199,6 +230,7 @@ class AriaApp(App):
     def __init__(self):
         super().__init__()
         self.file: queue.Queue = queue.Queue()
+        self.passer_ecriture = threading.Event()  # Échap : finir la phrase d'un coup
         self.fil_principal = threading.get_ident()
         aria.console = ConsoleTUI(self)       # aria.py écrit désormais dans l'interface
         self.moteur = AriaTUI(self)
@@ -214,6 +246,7 @@ class AriaApp(App):
                 journal = RichLog(id="discussion", wrap=True, markup=False, highlight=False)
                 journal.border_title = nom
                 yield journal
+                yield Static("", id="en-cours")
                 yield Static("", id="activite")
                 yield Input(placeholder=f"Écris à {nom}…  (Entrée pour envoyer)", id="saisie")
             with Vertical(id="cote"):
@@ -249,6 +282,14 @@ class AriaApp(App):
     def ecrire(self, contenu: RenderableType) -> None:
         self.query_one("#discussion", RichLog).write(contenu)
 
+    def ligne_en_cours(self, contenu: Text | None) -> None:
+        """La phrase qu'ARIA est en train d'écrire (None : plus rien en cours)."""
+        ligne = self.query_one("#en-cours", Static)
+        ligne.display = contenu is not None
+        ligne.update(contenu or "")
+        if contenu is not None:
+            self.query_one("#discussion", RichLog).scroll_end(animate=False)
+
     def effacer(self) -> None:
         self.query_one("#discussion", RichLog).clear()
 
@@ -276,12 +317,12 @@ class AriaApp(App):
                 if genre == CAPTEURS:
                     self.moteur.verifier_alertes(contenu)
                     continue
-                phrase = aria.normaliser(contenu)
+                phrase = aria_core.normaliser(contenu)
                 if not phrase:
                     continue
                 self.moteur.derniere_entree = contenu
                 self.moteur.repondre(phrase, contenu)
-                self.moteur.verifier_alertes(aria.lire_capteurs())
+                self.moteur.verifier_alertes(aria_core.lire_capteurs())
         except Exception as e:  # une erreur ne doit pas figer l'interface
             self.depuis_moteur(self.ecrire, Text(f"Erreur interne : {e!r}", style="bold red"))
             time.sleep(5)
@@ -303,7 +344,7 @@ class AriaApp(App):
 
         def travail():
             try:
-                c = aria.lire_capteurs()
+                c = aria_core.lire_capteurs()
                 self.depuis_moteur(self.afficher_capteurs, c)
                 self.file.put((CAPTEURS, c))   # alertes, même quand on ne tape rien
             finally:
@@ -335,6 +376,9 @@ class AriaApp(App):
 
     def action_commande(self, texte: str) -> None:
         self.envoyer(texte)
+
+    def action_passer(self) -> None:
+        self.passer_ecriture.set()
 
     def action_effacer(self) -> None:
         self.effacer()
