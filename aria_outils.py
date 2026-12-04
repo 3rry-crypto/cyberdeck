@@ -244,6 +244,20 @@ def _retroeclairage() -> Path | None:
 _erreur_logind = ""
 
 
+def _session_graphique() -> list[str]:
+    """Les sessions logind à essayer, la session graphique (celle qui a l'écran) en premier.
+    « session/auto » ne suffit pas : depuis Konsole, elle tombe parfois sur une session
+    sans écran (« Your session has no seat »)."""
+    chemins = []
+    reponse = _busctl("get-property", "org.freedesktop.login1", "/org/freedesktop/login1/user/self",
+                      "org.freedesktop.login1.User", "Display", systeme=True) or ""
+    # réponse : (so) "2" "/org/freedesktop/login1/session/_32"
+    trouve = re.findall(r'"(/org/freedesktop/login1/session/[^"]+)"', reponse)
+    chemins += trouve
+    chemins.append("/org/freedesktop/login1/session/auto")
+    return chemins
+
+
 def _luminosite_logind(cible, ecart) -> bool:
     """Par systemd-logind : il autorise la personne connectée à régler son écran,
     sans mot de passe ni groupe spécial (c'est ce qu'utilise brightnessctl quand il le peut)."""
@@ -259,11 +273,14 @@ def _luminosite_logind(cible, ecart) -> bool:
         return False
     valeur = _calculer(actuel, maxi, cible, ecart)
     global _erreur_logind
-    ok = _busctl("call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
-                 "org.freedesktop.login1.Session", "SetBrightness", "ssu",
-                 "backlight", appareil.name, str(valeur), systeme=True) is not None
-    _erreur_logind = "" if ok else (_erreur_busctl or "refus sans message")
-    return ok
+    for session in _session_graphique():
+        if _busctl("call", "org.freedesktop.login1", session, "org.freedesktop.login1.Session",
+                   "SetBrightness", "ssu", "backlight", appareil.name, str(valeur),
+                   systeme=True) is not None:
+            _erreur_logind = ""
+            return True
+    _erreur_logind = _erreur_busctl or "refus sans message"
+    return False
 
 
 def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
