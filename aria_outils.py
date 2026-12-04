@@ -156,6 +156,9 @@ def _luminosite(phrase: str, pas: int) -> Action | None:
 #  3. brightnessctl : il faut être dans le groupe « video ».
 # On parle à KDE par D-Bus (le « bus de messages » du bureau) avec busctl, fourni par systemd.
 
+_erreur_busctl = ""   # le dernier message d'erreur de busctl (pour expliquer un échec)
+
+
 def _busctl(*args: str, systeme: bool = False) -> str | None:
     """Envoie un message D-Bus (au bureau KDE, ou au système si systeme=True).
     Renvoie la réponse (« i 255 »…), ou None en cas d'échec."""
@@ -166,7 +169,12 @@ def _busctl(*args: str, systeme: bool = False) -> str | None:
                            capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
-    return r.stdout.strip() if r.returncode == 0 else None
+    if r.returncode != 0:
+        global _erreur_busctl
+        lignes = (r.stderr or r.stdout).strip().splitlines()
+        _erreur_busctl = lignes[-1] if lignes else ""
+        return None
+    return r.stdout.strip()
 
 
 def _entier(reponse: str | None) -> int | None:
@@ -233,6 +241,9 @@ def _retroeclairage() -> Path | None:
     return min(appareils, key=rang) if appareils else None
 
 
+_erreur_logind = ""
+
+
 def _luminosite_logind(cible, ecart) -> bool:
     """Par systemd-logind : il autorise la personne connectée à régler son écran,
     sans mot de passe ni groupe spécial (c'est ce qu'utilise brightnessctl quand il le peut)."""
@@ -247,9 +258,12 @@ def _luminosite_logind(cible, ecart) -> bool:
     if maxi <= 0:
         return False
     valeur = _calculer(actuel, maxi, cible, ecart)
-    return _busctl("call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
-                   "org.freedesktop.login1.Session", "SetBrightness", "ssu",
-                   "backlight", appareil.name, str(valeur), systeme=True) is not None
+    global _erreur_logind
+    ok = _busctl("call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                 "org.freedesktop.login1.Session", "SetBrightness", "ssu",
+                 "backlight", appareil.name, str(valeur), systeme=True) is not None
+    _erreur_logind = "" if ok else (_erreur_busctl or "refus sans message")
+    return ok
 
 
 def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
@@ -259,8 +273,9 @@ def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
     if _retroeclairage() is None:
         return ("je ne trouve aucun réglage de luminosité pour cet écran (rien dans "
                 "/sys/class/backlight) : le noyau ne le propose pas")
+    systemd = f" ; systemd a refusé : « {_erreur_logind} »" if _erreur_logind else ""
     if not shutil.which("brightnessctl"):
-        return "KDE ne répond pas, et brightnessctl n'est pas installé (sudo apt install brightnessctl)"
+        return f"KDE ne répond pas{systemd}, et brightnessctl n'est pas installé"
     reglage = f"{cible}%" if cible is not None else (f"+{ecart}%" if ecart > 0 else f"{-ecart}%-")
     try:
         r = subprocess.run(["brightnessctl", "-q", "set", reglage], stdin=subprocess.DEVNULL,
@@ -271,8 +286,8 @@ def regler_luminosite(cible: int | None, ecart: int | None) -> str | None:
         return None
     message = (r.stderr or r.stdout).strip()
     if "permission" in message.lower():
-        return ("KDE ne répond pas et je n'ai pas le droit de régler l'écran. Une seule fois, dans un "
-                "terminal : sudo usermod -aG video $USER  puis déconnecte-toi et reconnecte-toi")
+        return (f"KDE ne répond pas{systemd}, et brightnessctl n'a pas le droit. Solution : une seule "
+                "fois, dans un terminal : sudo usermod -aG video $USER  puis déconnecte-toi et reconnecte-toi")
     lignes = message.splitlines()
     return lignes[-1] if lignes else f"code de sortie {r.returncode}"
 
