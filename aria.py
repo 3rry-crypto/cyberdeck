@@ -45,7 +45,8 @@ from aria_core import (VERSION, Cerveau, CerveauIndisponible, charger_config,
                        verrouiller_instance, MESSAGE_DEJA_LANCEE)
 from aria_memoire import MemoireLongue, mots_importants
 from aria_outils import Outils, est_oui
-from aria_voix import (DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
+from aria_voix import (VOCABULAIRE_DE_BASE, corriger_vocabulaire,
+                       DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
                        prononciation_utilisateur)
 import aria_mail
 import aria_meteo
@@ -315,6 +316,10 @@ class Aria:
               "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
              self.cmd_applications),
             (["programmes", "applications", "apps", "logiciels"], self.cmd_programmes),
+            (["apprends le mot", "apprend le mot", "apprends les mots", "retiens le mot", "ajoute le mot",
+              "ajoute les mots", "oublie le mot", "oublie les mots", "retire le mot", "supprime le mot",
+              "efface le mot", "mes mots", "ton vocabulaire", "quels mots tu connais", "liste des mots"],
+             self.cmd_vocabulaire),
             (["configure mes mails", "configurer mes mails", "configure les mails", "configure mes e mails",
               "configure ma boite mail", "ajoute un compte mail", "ajouter un compte mail",
               "ajoute une boite mail", "ajouter une boite mail", "retire un compte mail"], self.cmd_config_mail),
@@ -511,6 +516,7 @@ class Aria:
                     or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
                                     self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
                                     self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
+                                    self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
@@ -651,6 +657,9 @@ class Aria:
         t.add_row("fais une capture d'écran", "Capture (de la fenêtre, dans 5 secondes…)")
         t.add_row("verrouille / éteins l'écran", "Verrouiller la session, éteindre l'écran")
         t.add_row("éteins / redémarre l'ordinateur", "Éteindre, redémarrer, mettre en veille")
+        t.add_row("ouvre youtube, va sur github", "Ouvrir un site dans ton navigateur")
+        t.add_row("cherche <…> sur youtube / google", "Une recherche (aussi « mets Daft Punk sur YouTube »)")
+        t.add_row("apprends le mot <mot>, mes mots", "M'apprendre un mot (nom anglais, appli…) pour l'écoute")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
         t.add_row("quitter", "Mettre l'IA en veille")
         console.print(Panel(t, title="[bold]COMMANDES[/]", border_style="yellow", expand=False))
@@ -1558,10 +1567,13 @@ class Aria:
                                      style="dim", brut=True)
                 return
             with console.status("[cyan]✎ Je transcris…[/]", spinner="dots"):
+                self.ecoute.vocabulaire = self.vocabulaire()
                 self.ecoute.contexte = contexte_ecoute(
                     self.config["nom_ia"], self.memoire.get("utilisateur") or "opérateur",
-                    [p["nom"] for p in self.config["programmes"]])
+                    [p["nom"] for p in self.config["programmes"]], self.ecoute.vocabulaire)
                 texte = self.ecoute.transcrire(son)
+                if texte:   # « Lance Faillefox » -> « Lance Firefox »
+                    texte = corriger_vocabulaire(texte, self.vocabulaire(complet=True))
         except KeyboardInterrupt:
             self.voix.parler("Écoute annulée.", style="dim")
             return
@@ -1572,6 +1584,52 @@ class Aria:
             self.voix.parler("Je n'ai pas bien compris. Tu peux répéter ?")
             return None
         return texte
+
+    # ---------------- le vocabulaire de l'écoute ----------------
+
+    def vocabulaire(self, complet: bool = False) -> list[str]:
+        """Les mots que Whisper doit guetter : les tiens d'abord, puis les noms anglais courants.
+        complet=True ajoute les noms des applications installées (pour la correction)."""
+        mots = list(dict.fromkeys(self.memoire.get("vocabulaire", []) + VOCABULAIRE_DE_BASE))
+        if complet:
+            try:
+                for app in self.outils.applications():
+                    for mot in app.nom.split():
+                        if len(mot) >= 4 and mot not in mots:
+                            mots.append(mot)
+            except Exception:
+                pass
+        return mots
+
+    def cmd_vocabulaire(self, phrase: str) -> None:
+        """« apprends le mot Kdenlive », « oublie le mot Kdenlive », « mes mots »."""
+        original = self.derniere_entree or phrase
+        mots_perso: list[str] = self.memoire.setdefault("vocabulaire", [])
+        m = re.search(r"\bmots?\s*:?\s+(.+)$", original, re.I)
+        oublier = contient(phrase, ["oublie le mot", "oublie les mots", "retire le mot", "retire les mots",
+                                    "supprime le mot", "efface le mot"])
+        if not m or contient(phrase, ["mes mots", "ton vocabulaire", "quels mots", "liste des mots"]) and not oublier:
+            if mots_perso:
+                self.voix.parler("Les mots que tu m'as appris : " + ", ".join(mots_perso) + ".", brut=True)
+            else:
+                self.voix.parler("Tu ne m'as encore appris aucun mot. Dis par exemple : « apprends le mot "
+                                 "Kdenlive ». Je connais déjà YouTube, Firefox, Spotify, Discord…")
+            return
+        nouveaux = [x.strip(" .!?\"«»") for x in re.split(r",|\bet\b", m.group(1)) if x.strip(" .!?\"«»")]
+        if oublier:
+            retires = [x for x in nouveaux if normaliser(x) in {normaliser(y) for y in mots_perso}]
+            self.memoire["vocabulaire"] = [y for y in mots_perso
+                                           if normaliser(y) not in {normaliser(x) for x in nouveaux}]
+            sauver_memoire(self.memoire)
+            self.voix.parler(f"C'est oublié : {', '.join(retires)}." if retires else
+                             "Je ne connaissais pas ce mot.", brut=True)
+            return
+        for x in nouveaux:
+            if normaliser(x) not in {normaliser(y) for y in mots_perso}:
+                mots_perso.append(x)
+        sauver_memoire(self.memoire)
+        self.voix.parler(f"C'est noté, je guetterai : {', '.join(nouveaux)}. Écris-le bien comme il "
+                         "s'écrit (majuscules comprises) : c'est comme ça que je l'écrirai.", brut=True)
 
     # ---------------- les outils (actions sur le deck) ----------------
 

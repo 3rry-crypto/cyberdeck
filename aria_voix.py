@@ -15,8 +15,10 @@ Si quelque chose manque (bibliothèque, modèle, micro…), ARIA le dit et conti
 de fonctionner au clavier : la voix est un bonus, jamais une obligation.
 """
 
+import difflib
 import queue
 import re
+import unicodedata
 from collections import deque
 import shutil
 import subprocess
@@ -265,14 +267,70 @@ def ecretes(bloc: bytes) -> int:
     return sum(1 for e in array("h", bloc) if e >= 32000 or e <= -32000)
 
 
-def contexte_ecoute(nom_ia: str, utilisateur: str, programmes: list[str]) -> str:
+# Whisper écoute en français : les mots anglais (noms d'applis, de sites) sont écorchés.
+# On lui donne ce vocabulaire (« hotwords » + phrase d'introduction), puis on corrige ce qui reste.
+VOCABULAIRE_DE_BASE = ["YouTube", "Firefox", "Chrome", "Google", "Gmail", "iCloud", "Spotify",
+                       "Discord", "Steam", "GitHub", "Claude", "Ollama", "Kubuntu", "Bluetooth",
+                       "Wi-Fi", "Netflix", "Twitch", "VLC", "Konsole", "Dolphin", "Thunderbird",
+                       "Proton", "WhatsApp", "Telegram", "Deezer", "Wikipédia", "cyberdeck"]
+
+# Ce que Whisper (en français) entend souvent à la place
+CORRECTIONS = [
+    (r"\by(?:ou|ou)[ -]?t(?:u|ou)b(?:e|es)?\b|\byoutoub\w*|\bil?ou ?tube\b|\byou tub\b", "YouTube"),
+    (r"\bf(?:aille|aïe|ail|aye|ay|ai|e|i|a|ie)(?:r|re)?[ -]?f(?:o|au)(?:x|ks|kse|xe)\b|\bfirefoxe\b", "Firefox"),
+    (r"\bspoti ?f(?:aille|ail|aï|ay|i)\b", "Spotify"),
+    (r"\bdis ?cor(?:de|d)\b(?=\s*$)", "Discord"),
+    (r"\bgu?[iî]t ?(?:hub|heub|eub|up|ub)\b", "GitHub"),
+    (r"\bblou?[ -]?t(?:ou|u)(?:th|sse|se|s)\b", "Bluetooth"),
+    (r"\b(?:dj|g)i ?mail\b", "Gmail"),
+    (r"\b(?:a[iï]e|i) ?cloud\b|\baï cloud\b", "iCloud"),
+    (r"\bnet ?flix(?:e)?\b", "Netflix"),
+    (r"\btw?itch(?:e)?\b", "Twitch"),
+    (r"\bwhat(?:s| s|ce) ?app\b|\bwatsap\b|\bwatsapp\b", "WhatsApp"),
+    (r"\bthunder ?bird\b", "Thunderbird"),
+]
+
+VERBES_AVANT_NOM = {"lance", "lancer", "ouvre", "ouvrir", "ferme", "fermer", "quitte", "sur", "demarre",
+                    "va", "mets", "affiche", "regarde"}
+
+
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte.lower()) if unicodedata.category(c) != "Mn")
+
+
+def corriger_vocabulaire(texte: str, vocabulaire: list[str]) -> str:
+    """« Lance Faillefox » -> « Lance Firefox ». 1) erreurs connues ; 2) juste après « lance »,
+    « ouvre », « ferme », « sur »…, un mot qui ressemble beaucoup à un nom connu est remplacé.
+    (Seulement là : « un discours » ne doit pas devenir « un Discord ».)"""
+    for motif, bon in CORRECTIONS:
+        texte = re.sub(motif, bon, texte, flags=re.IGNORECASE)
+    connus = {_sans_accents(v).replace("-", ""): v for v in vocabulaire if v and " " not in v}
+    mots = re.findall(r"[\w'’-]+|[^\w\s]+|\s+", texte)
+    precedent = ""
+    for i, mot in enumerate(mots):
+        if not mot.strip() or not re.match(r"\w", mot):
+            continue
+        brut = _sans_accents(mot).replace("-", "")
+        if precedent in VERBES_AVANT_NOM and len(brut) >= 4 and brut not in connus:
+            proche = difflib.get_close_matches(brut, connus, n=1, cutoff=0.78)
+            if proche:
+                mots[i] = connus[proche[0]]
+        if brut not in ("le", "la", "l", "les", "mon", "ma", "mes", "moi", "un", "une"):
+            precedent = brut   # « lance le Faillefox » : on regarde après l'article
+    return "".join(mots)
+
+
+def contexte_ecoute(nom_ia: str, utilisateur: str, programmes: list[str],
+                    vocabulaire: list[str] | None = None) -> str:
     """La phrase d'introduction donnée à Whisper : le genre de phrases qu'il va entendre."""
+    mots = ", ".join((vocabulaire or VOCABULAIRE_DE_BASE)[:30])
     return (f"Conversation en français entre {utilisateur} et {nom_ia}, l'intelligence artificielle "
             f"de son cyberdeck. Quelle heure est-il ? Quelle est la date ? Donne-moi l'état du deck. "
             f"Batterie, température, mémoire, disque, réseau. Lance le {', le '.join(programmes[:4])}. "
             f"Retiens que… Tu te souviens de… Montre-moi ton journal. Raconte-moi une histoire. "
             f"Baisse le son, volume 40. Luminosité 50, baisse la luminosité. Ouvre mes documents. "
-            f"Verrouille l'écran. Oui, vas-y. Non.")
+            f"Ouvre YouTube. Lance Firefox. Ferme Discord. Mes mails. "
+            f"Verrouille l'écran. Oui, vas-y. Non. Mots anglais possibles : {mots}.")
 
 
 class Ecoute:
@@ -280,6 +338,7 @@ class Ecoute:
         self.modele = reglages.get("modele_whisper", "small")   # tiny, base, small, medium
         self.beam = reglages.get("precision_whisper", 5)         # 1 = rapide, 5 = précis
         self.contexte = ""  # rempli par ARIA : son nom, ton prénom, ses commandes (voir contexte_ecoute)
+        self.vocabulaire: list[str] = list(VOCABULAIRE_DE_BASE)   # noms anglais, applis, tes mots
         self.enregistreur = reglages.get("enregistreur", "arecord")
         self.silence_fin = reglages.get("silence_fin", 1.2)     # secondes de silence pour s'arrêter
         self.duree_max = reglages.get("duree_max", 30)
@@ -411,9 +470,13 @@ class Ecoute:
         import numpy as np
         audio = np.frombuffer(son, dtype=np.int16).astype(np.float32) / 32768.0
         contexte = self.contexte if contexte is None else contexte
-        segments, _info = self._whisper.transcribe(
-            audio, language="fr", beam_size=beam or self.beam, vad_filter=True,
-            initial_prompt=contexte or None, condition_on_previous_text=False)
+        options = dict(language="fr", beam_size=beam or self.beam, vad_filter=True,
+                       initial_prompt=contexte or None, condition_on_previous_text=False)
+        try:   # « hotwords » : les mots à guetter (faster-whisper récent)
+            segments, _info = self._whisper.transcribe(audio, hotwords=" ".join(self.vocabulaire[:40]),
+                                                       **options)
+        except TypeError:
+            segments, _info = self._whisper.transcribe(audio, **options)
         texte = " ".join(s.text.strip() for s in segments).strip()
         if any(h in texte.lower() for h in HALLUCINATIONS):
             return ""

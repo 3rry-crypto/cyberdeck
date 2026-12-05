@@ -167,6 +167,20 @@ ARIA le dit aussi à voix haute, avec une notification du bureau, **une seule fo
 section `surveillance` (`"batterie": [25, 15, 8]`, `"notification": false` pour la voix seule,
 `"active": false` pour tout couper).
 
+## Les mots anglais et les sites web
+
+Whisper écoute en français : il écorche les noms anglais (« Faillefox », « you tube »).
+ARIA lui donne une liste de mots à guetter (YouTube, Firefox, Spotify, Discord, GitHub…, plus
+tes applications), puis corrige ce qui reste juste après « lance », « ouvre », « ferme », « sur ».
+
+- `apprends le mot Kdenlive` (à **écrire** au clavier, bien orthographié), `mes mots`,
+  `oublie le mot Kdenlive` : ton vocabulaire à toi.
+- `ouvre youtube`, `va sur github` : si aucune application ne porte ce nom, ARIA ouvre le site
+  dans ton navigateur (YouTube, Gmail, GitHub, Netflix, Twitch, Wikipédia, Deezer, iCloud…).
+- `cherche des recettes de crêpes sur youtube`, `mets Daft Punk sur YouTube`,
+  `cherche sur google …` : une recherche. (Confirmation demandée, comme les autres outils ;
+  ajoute `"site"` à `sans_confirmation` dans `config.json` pour t'en passer.)
+
 ## Les e-mails (lecture seule)
 
 ARIA lit tes boîtes en IMAP **sans jamais rien modifier** : rien n'est marqué comme lu,
@@ -289,6 +303,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.19** : vocabulaire de l'écoute (mots anglais, applis, « apprends le mot … ») avec correction, sites web et recherches YouTube / Google.
 - **v0.18** : parcourir les mails : pages, « lis le suivant », une seule boîte, navigateur F8 (flèches + Entrée).
 - **v0.17.1** : on compte surtout les non-lus de la semaine ; message plus clair quand le mot de passe est refusé.
 - **v0.17** : lecteur d'e-mails en lecture seule (Gmail, iCloud, Proton Bridge) : liste, lecture, résumé local, annonce des nouveaux.

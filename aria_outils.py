@@ -22,6 +22,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import urllib.parse
 from dataclasses import dataclass
 from typing import Callable
 
@@ -714,6 +715,78 @@ MOTS_MUSIQUE = ("musique", "chanson", "morceau", "titre", "piste", "lecture", "v
 ORDRES_MPRIS = {"pause": "Pause", "lecture": "Play", "suivant": "Next", "precedent": "Previous"}
 
 
+# ---------------------------------------------------------------- sites web
+
+SITES = {
+    "youtube": ("YouTube", "https://www.youtube.com"),
+    "gmail": ("Gmail", "https://mail.google.com"),
+    "github": ("GitHub", "https://github.com"),
+    "netflix": ("Netflix", "https://www.netflix.com"),
+    "twitch": ("Twitch", "https://www.twitch.tv"),
+    "wikipedia": ("Wikipédia", "https://fr.wikipedia.org"),
+    "google": ("Google", "https://www.google.com"),
+    "google maps": ("Google Maps", "https://www.google.com/maps"),
+    "maps": ("Google Maps", "https://www.google.com/maps"),
+    "deezer": ("Deezer", "https://www.deezer.com"),
+    "spotify": ("Spotify (web)", "https://open.spotify.com"),
+    "discord": ("Discord (web)", "https://discord.com/app"),
+    "amazon": ("Amazon", "https://www.amazon.fr"),
+    "reddit": ("Reddit", "https://www.reddit.com"),
+    "icloud": ("iCloud", "https://www.icloud.com"),
+    "proton": ("Proton Mail", "https://mail.proton.me"),
+    "proton mail": ("Proton Mail", "https://mail.proton.me"),
+    "claude": ("Claude", "https://claude.ai"),
+}
+RECHERCHES = {
+    "youtube": ("YouTube", "https://www.youtube.com/results?search_query="),
+    "google": ("Google", "https://www.google.com/search?q="),
+    "internet": ("Google", "https://www.google.com/search?q="),
+    "le web": ("Google", "https://www.google.com/search?q="),
+    "wikipedia": ("Wikipédia", "https://fr.wikipedia.org/w/index.php?search="),
+    "maps": ("Google Maps", "https://www.google.com/maps/search/"),
+    "google maps": ("Google Maps", "https://www.google.com/maps/search/"),
+}
+VERBES_SITE = ("va sur", "aller sur", "affiche", "ouvre le site", "ouvre le site de", "site de", "site")
+
+
+def action_site(cle: str) -> Action:
+    nom, url = SITES[cle]
+    return Action("site", f"ouvrir {nom} dans ton navigateur", ["xdg-open", url], detache=True,
+                  manque=None if shutil.which("xdg-open") else "xdg-open est introuvable")
+
+
+def _recherche(phrase: str) -> Action | None:
+    """« cherche des recettes de crêpes sur youtube », « mets Daft Punk sur YouTube »."""
+    sites = "|".join(sorted(RECHERCHES, key=len, reverse=True))
+    m = re.search(rf"\b(?:cherche|recherche)(?: moi)?\s+sur\s+({sites})\s+(.+)$", phrase)
+    if m:
+        site, quoi = m.group(1), m.group(2)
+    else:
+        m = re.search(rf"\b(?:cherche|recherche|trouve|trouves|mets|met|lance|joue|regarde|ecoute)(?: moi)?"
+                      rf"\s+(.+?)\s+sur\s+({sites})$", phrase)
+        if not m:
+            return None
+        quoi, site = m.group(1), m.group(2)
+    quoi = re.sub(r"^(?:des |de la |du |le |la |les |un |une )?", "", quoi).strip()
+    if not quoi:
+        return None
+    nom, base = RECHERCHES[site]
+    return Action("site", f"chercher « {quoi} » sur {nom}",
+                  ["xdg-open", base + urllib.parse.quote_plus(quoi)], detache=True,
+                  manque=None if shutil.which("xdg-open") else "xdg-open est introuvable")
+
+
+def _site(phrase: str) -> Action | None:
+    """« va sur youtube », « ouvre le site de netflix »."""
+    for verbe in sorted(VERBES_SITE, key=len, reverse=True):
+        m = re.search(rf"\b{verbe}\s+(?:le site de |le site |de )?(.+)$", phrase)
+        if m:
+            cible = re.sub(r"\b(stp|svp|s il te plait|aria|com|fr|point)\b", "", m.group(1)).strip()
+            if cible in SITES:
+                return action_site(cible)
+    return None
+
+
 def _musique(phrase: str) -> Action | None:
     musique = _a(phrase, *MOTS_MUSIQUE)
     if phrase in ("pause", "mets pause", "met pause", "mets en pause", "met en pause", "stop musique") or (
@@ -879,6 +952,8 @@ class Outils:
         trouvees = trouver_application(cible, self.applications())
         if not trouvees:   # installée depuis le démarrage d'ARIA ?
             trouvees = trouver_application(cible, self.applications(relire=True))
+        if not trouvees and cible in SITES:   # « ouvre youtube » : pas d'appli, alors le site
+            return action_site(cible)
         if not trouvees:
             if verbe in VERBES_OUVRIR:
                 return None   # « ouvre ton journal » : pas une application, on laisse les commandes
@@ -900,7 +975,7 @@ class Outils:
             return None  # « comment baisser le son ? » : une question, pas un ordre
         for lire in (lambda p: _alimentation(p), lambda p: _ecran(p),
                      lambda p: _volume(p, self.pas), lambda p: _luminosite(p, self.pas),
-                     _wifi, _bluetooth, _capture, _musique,
+                     _wifi, _bluetooth, _capture, _recherche, _site, _musique,
                      lambda p: _dossier(p), lambda p: self._fermer(p), lambda p: self._application(p)):
             action = lire(phrase)
             if action:
