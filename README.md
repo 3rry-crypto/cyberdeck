@@ -441,6 +441,13 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.33** : surveiller des pages (`aria_veille_web.py`). « surveille le prix de <lien> » (option
+  « sous 300 € »), « préviens-moi si cette page change <lien> », « mes surveillances »,
+  « vérifie mes surveillances », « arrête de surveiller le 2 ». Pages relues une fois par jour quand
+  ARIA est ouverte ; alerte à la voix + notification. Le prix est lu dans les données que les boutiques
+  donnent aux moteurs de recherche (schema.org), sinon dans le texte. Gardé dans
+  `~/.config/cyberdeck/surveillances.json`.
+
 - **v0.32** : liste de sites. « interdis le site facebook.com » / « autorise le site … » /
   « mes sites interdits » (aussi `sites_interdits` dans la section `web` de `config.json`) : un site
   interdit n'est jamais lu ni ouvert, même via une redirection. « demande avant les sites inconnus » :

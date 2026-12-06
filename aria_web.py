@@ -16,6 +16,7 @@ import html
 import json
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +52,11 @@ JOURNAL = Path.home() / ".config" / "cyberdeck" / "web.jsonl"
 JOURNAL_ACTIF = True
 JOURNAL_MAXI = 2 * 2**20       # au-delà de 2 Mo, on garde la moitié la plus récente
 POURQUOI = ""                  # la demande en cours, posée par ARIA avant chaque commande
+_FIL = threading.local()       # un fil de fond (surveillance de pages) a son propre « pourquoi »
+
+
+def pourquoi_du_fil(texte: str) -> None:
+    _FIL.pourquoi = texte
 
 
 def journaliser(url: str, resultat: str, octets: int = 0) -> None:
@@ -64,7 +70,8 @@ def journaliser(url: str, resultat: str, octets: int = 0) -> None:
         else:
             entree = {"type": "page", "adresse": url, "site": domaine(url)}
         entree = {"date": datetime.now().isoformat(timespec="seconds"), **entree,
-                  "pourquoi": POURQUOI[:200], "resultat": resultat, "octets": octets}
+                  "pourquoi": (getattr(_FIL, "pourquoi", None) or POURQUOI)[:200], "resultat": resultat,
+                  "octets": octets}
         JOURNAL.parent.mkdir(parents=True, exist_ok=True)
         with JOURNAL.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entree, ensure_ascii=False) + "\n")
@@ -151,7 +158,8 @@ def verifier_site(url: str) -> None:
         raise SiteRefuse(f"{site} est dans tes sites interdits")
     if MODE != "demander" or _dans(site, CONNUS | TOUJOURS_CONNUS):
         return
-    if DEMANDER is not None and DEMANDER(site):
+    # on ne pose la question que depuis le fil principal (jamais depuis une vérification en arrière-plan)
+    if DEMANDER is not None and threading.current_thread() is threading.main_thread() and DEMANDER(site):
         CONNUS.add(site)
         return
     journaliser(url, "pas lu (site inconnu refusé)")
@@ -256,19 +264,62 @@ def _propre(texte: str) -> str:
 
 
 def lire_page(url: str, maxi: int = 6000) -> dict:
-    """{titre, texte, url} d'une page web (texte limité à `maxi` caractères)."""
+    """{titre, texte, url, prix} d'une page web (texte limité à `maxi` caractères ; prix en euros ou None)."""
     source, finale = telecharger(url)
     if source.lstrip()[:1] in "{[":
-        return {"titre": finale, "texte": source[:maxi], "url": finale}
+        return {"titre": finale, "texte": source[:maxi], "url": finale, "prix": None}
     p = _Lecteur()
     try:
         p.feed(source)
     except Exception:
-        return {"titre": finale, "texte": _propre(re.sub(r"<[^>]+>", " ", html.unescape(source)))[:maxi],
-                "url": finale}
+        texte = _propre(re.sub(r"<[^>]+>", " ", html.unescape(source)))
+        return {"titre": finale, "texte": texte[:maxi], "url": finale, "prix": extraire_prix(source, texte)}
     article = _propre("".join(p.article))
     texte = article if len(article) > 400 else _propre("".join(p.morceaux))
-    return {"titre": re.sub(r"\s+", " ", p.titre).strip() or finale, "texte": texte[:maxi], "url": finale}
+    return {"titre": re.sub(r"\s+", " ", p.titre).strip() or finale, "texte": texte[:maxi], "url": finale,
+            "prix": extraire_prix(source, _propre("".join(p.morceaux)))}
+
+
+def _nombre(txt: str) -> float | None:
+    """« 1 299,99 » / « 1.299,99 » / « 1,299.99 » / « 349 » -> nombre."""
+    t = re.sub(r"[\s  ]", "", txt)
+    if "," in t and "." in t:
+        t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
+    elif "," in t:
+        t = t.replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+", t):     # « 1.299 » : un point de milliers
+        t = t.replace(".", "")
+    try:
+        v = float(t)
+    except ValueError:
+        return None
+    return v if 0 < v < 1_000_000 else None
+
+
+PRIX_TEXTE = re.compile(r"(\d{1,3}(?:[\s  .]\d{3})*(?:[.,]\d{1,2})?)\s?€|€\s?(\d{1,3}(?:[\s  .]\d{3})*"
+                        r"(?:[.,]\d{1,2})?)")
+
+
+def extraire_prix(source: str, texte: str) -> float | None:
+    """Le prix principal d'une page produit, en euros : données schema.org (ce que les boutiques donnent
+    aux moteurs de recherche), puis balises meta, puis le premier « … € » du texte. None si rien."""
+    for bloc in re.findall(r"<script[^>]+ld\+json[^>]*>(.*?)</script>", source, re.S | re.I):
+        if "EUR" in bloc or "price" in bloc:
+            # « "price": "549,00" » (texte) ou « "lowPrice": 53.99, » (nombre JSON : point décimal)
+            m = re.search(r'"(?:price|lowPrice)"\s*:\s*(?:"([\d.,\s ]+)"|(\d+(?:\.\d+)?))', bloc)
+            if m and (v := _nombre(m.group(1)) if m.group(1) else float(m.group(2))):
+                return v
+    for motif in (r'property=["\'](?:product|og):price:amount["\'][^>]*content=["\']([\d.,\s]+)',
+                  r'content=["\']([\d.,\s]+)["\'][^>]*property=["\'](?:product|og):price:amount',
+                  r'itemprop=["\']price["\'][^>]*content=["\']([\d.,\s]+)',
+                  r'content=["\']([\d.,\s]+)["\'][^>]*itemprop=["\']price'):
+        m = re.search(motif, source, re.I)
+        if m and (v := _nombre(m.group(1))):
+            return v
+    for m in PRIX_TEXTE.finditer(texte):
+        if v := _nombre(m.group(1) or m.group(2)):
+            return v
+    return None
 
 
 # ---------------------------------------------------------------- pages longues

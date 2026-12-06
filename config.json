@@ -169,6 +169,8 @@
     "journal": true,
     "mode": "libre",
     "sites_interdits": [],
+    "surveiller": true,
+    "surveiller_heures": 20,
     "flux": {
       "France Info": "https://www.francetvinfo.fr/titres.rss",
       "Le Monde": "https://www.lemonde.fr/rss/une.xml",

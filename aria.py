@@ -54,6 +54,7 @@ import aria_outils
 import aria_etat
 import aria_menage
 import aria_web
+import aria_veille_web
 import aria_sauvegarde
 import aria_mail
 import aria_meteo
@@ -264,6 +265,7 @@ class Aria:
         self.historique_batterie = HistoriqueBatterie(self.config.get("surveillance", {}))
         self.surveillance.sources.append(self.historique_batterie.points)
         self.veille_mail = aria_mail.VeilleMail(self.config.get("mail", {}))
+        self.veille_web = aria_veille_web.VeilleWeb(self.config.get("web", {}))   # pages surveillées
         self.veille_mail.suivis = list(self.memoire.get("mails_suivis", []))
         self.surveillance.sources.append(self.veille_mail.points)
         self.surveillance.sources.append(self.point_sauvegarde)
@@ -303,6 +305,7 @@ class Aria:
               "mes sites", "sites inconnus", "site inconnu", "demande avant", "demande moi avant",
               "lis sans demander", "lire sans demander", "ne demande plus", "sites connus", "sites autorises"],
              self.cmd_sites),
+            (self.MOTS_SURVEILLER, self.cmd_surveiller),
             (["sauvegarde", "sauvegarder", "sauvegardes", "backup", "copie de securite"], self.cmd_sauvegarde),
             (["nettoie le", "nettoie la", "nettoie tout", "vide la corbeille", "vider la corbeille",
               "vide le cache", "vide les caches", "nettoyer le", "nettoyer tout"], self.cmd_nettoyer),
@@ -619,7 +622,7 @@ class Aria:
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
-                                    self.cmd_sites,
+                                    self.cmd_sites, self.cmd_surveiller,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -667,7 +670,10 @@ class Aria:
         # 0. Un lien collé (« résume https://… ») : ARIA lit la page et la résume.
         lien = re.search(r"https?://[^\s<>\"']+", original or "")
         if lien and getattr(self, "web_actif", True):
-            self.cmd_page(lien.group(0).rstrip(".,;)»"), original)
+            if contient(sans_nom, self.MOTS_SURVEILLER):     # « surveille le prix de https://… »
+                self.cmd_surveiller(sans_nom)
+            else:
+                self.cmd_page(lien.group(0).rstrip(".,;)»"), original)
             return
         # Le sujet du message précédent : un « suivant » tout seul juste après un mail = mail suivant,
         # sinon c'est la musique (morceau suivant).
@@ -769,6 +775,11 @@ class Aria:
             self.notifier(alerte)
         for annonce in self.veille_mail.annonces():
             self.voix.parler("✉ " + annonce, style="cyan", brut=True)
+        if self.web_actif:
+            self.veille_web.verifier_si_besoin()
+            for alerte in self.veille_web.alertes():          # prix en baisse, page changée : voix + notification
+                self.voix.parler(alerte, style="bold magenta", brut=True)
+                self.notifier(alerte)
         for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
             if niveau == "info":
                 self.voix.parler(message, style=COULEUR_OK)
@@ -842,6 +853,8 @@ class Aria:
         t.add_row("cherche <…> sur youtube / google", "Une recherche (aussi « mets Daft Punk sur YouTube »)")
         t.add_row("qu'as-tu consulté aujourd'hui ?", "Journal du web : sites lus par ARIA (aussi hier, la semaine ; "
                   "« efface le journal du web »)")
+        t.add_row("surveille le prix de <lien> (sous 300 €)", "Relue une fois par jour, alerte si le prix baisse "
+                  "(aussi « préviens-moi si cette page change <lien> », « mes surveillances »)")
         t.add_row("interdis le site <adresse>", "ARIA ne lit ni n'ouvre plus ce site (« autorise le site … », "
                   "« mes sites interdits »)")
         t.add_row("demande avant les sites inconnus", "Mode prudent : ARIA demande avant un nouveau site "
@@ -2048,6 +2061,7 @@ class Aria:
         finally:
             aria_web.DEMANDER = self.demander_site
         console.print(Text(f"🌐 {page['titre']} — {page['url']}", style="dim"))
+        self.derniere_page = page            # pour « surveille cette page » juste après
         if len(page["texte"]) < 200:
             self.voix.parler("Cette page n'a presque pas de texte lisible (elle demande peut-être une connexion, "
                              "ou elle s'affiche avec du JavaScript).")
@@ -2086,6 +2100,134 @@ class Aria:
 
     def flux_actus(self) -> dict[str, str]:
         return self.config.get("web", {}).get("flux") or aria_web.FLUX_PAR_DEFAUT
+
+    # ---------------- surveiller des pages (prix, changements) ----------------
+
+    MOTS_SURVEILLER = ["previens moi si le prix", "previens moi quand le prix", "alerte moi si le prix",
+                       "previens moi si cette page", "previens moi si la page", "previens moi quand cette page",
+                       "si le prix baisse", "si le prix descend", "si la page change", "si cette page change",
+                       "surveille cette page", "surveille la page", "surveille le prix", "surveille ce prix",
+                       "surveiller le prix", "surveiller cette page", "surveille ce produit",
+                       "mes surveillances", "pages surveillees", "prix surveilles", "liste des surveillances",
+                       "arrete de surveiller", "arrete la surveillance", "arrete les surveillances",
+                       "ne surveille plus", "verifie mes surveillances", "verifie les surveillances"]
+
+    def cmd_surveiller(self, phrase: str) -> None:
+        """« surveille le prix de <lien> (sous 300 €) », « préviens-moi si cette page change »,
+        « mes surveillances », « arrête de surveiller le 2 », « vérifie mes surveillances »."""
+        if contient(phrase, ["arrete", "ne surveille plus", "retire", "supprime", "annule"]):
+            liste = aria_veille_web.charger()
+            if not liste:
+                self.voix.parler("Je ne surveille aucune page.")
+                return
+            ids = [int(n) for n in re.findall(r"\b\d+\b", phrase)]
+            if not ids and not contient(phrase, ["toutes", "tout", "les surveillances"]):
+                if len(liste) > 1:
+                    self.voix.parler("Laquelle ? Dis par exemple « arrête de surveiller le 2 » "
+                                     "(« mes surveillances » pour les numéros), ou « arrête toutes les surveillances ».")
+                    return
+                ids = [liste[0]["id"]]
+            if not ids:
+                self.voix.parler(f"J'arrête les {len(liste)} surveillances ?", brut=True)
+                if not self.confirmer():
+                    self.voix.parler("D'accord, je continue.")
+                    return
+            retirees = aria_veille_web.retirer(ids or None)
+            if not retirees:
+                self.voix.parler("Je ne trouve pas ce numéro. Dis « mes surveillances » pour la liste.")
+                return
+            self.voix.parler("Je ne surveille plus " + ", ".join(f"« {e['titre']} »" for e in retirees) + ".",
+                             brut=True)
+            return
+        if contient(phrase, ["verifie"]):
+            if self._web_coupe():
+                return
+            if not aria_veille_web.charger():
+                self.voix.parler("Je ne surveille aucune page.")
+                return
+            with console.status("[cyan]👁 Je relis les pages surveillées…[/]", spinner="dots"):
+                alertes = aria_veille_web.verifier_tout(seulement_dues=False)
+            for a in alertes:
+                self.voix.parler(a, style="bold magenta", brut=True)
+            if not alertes:
+                self.voix.parler("Rien de nouveau sur les pages que je surveille.")
+            return
+        if contient(phrase, ["mes surveillances", "pages surveillees", "prix surveilles", "liste des surveillances"]):
+            liste = aria_veille_web.charger()
+            if not liste:
+                self.voix.parler("Je ne surveille aucune page. Par exemple : « surveille le prix de https://… ».")
+                return
+            t = Table(border_style="cyan", title="👁 Pages surveillées")
+            t.add_column("n°", justify="right")
+            t.add_column("Page", style="bold")
+            t.add_column("Quoi")
+            t.add_column("Relue", style="dim", no_wrap=True)
+            t.add_column("Changé", style="dim", no_wrap=True)
+            court = lambda iso: datetime.fromisoformat(iso).strftime("%d/%m %H:%M") if iso else "—"
+            for e in liste:
+                if e["genre"] == "prix":
+                    quoi = f"prix : {aria_veille_web.euros(e.get('prix'))}"
+                    if e.get("prix_depart") and e.get("prix") != e["prix_depart"]:
+                        quoi += f" (départ {aria_veille_web.euros(e['prix_depart'])})"
+                    if e.get("seuil") is not None:
+                        quoi += f", alerte sous {aria_veille_web.euros(e['seuil'])}"
+                else:
+                    quoi = "changements"
+                if e.get("echecs", 0) >= 3:
+                    quoi += " [red](illisible)[/]"
+                t.add_row(str(e["id"]), f"{e['titre']}\n[dim]{aria_web.domaine(e['url'])}[/]", quoi,
+                          court(e.get("verifie")), court(e.get("change")))
+            console.print(t)
+            self.voix.parler(f"Je surveille {len(liste)} page{'s' if len(liste) > 1 else ''}, relue"
+                             f"{'s' if len(liste) > 1 else ''} une fois par jour quand je suis ouverte.")
+            return
+        # ajouter une surveillance
+        if self._web_coupe():
+            return
+        brute = getattr(self, "phrase_brute", "") or phrase
+        lien = re.search(r"https?://[^\s<>\"']+", brute)
+        page = getattr(self, "derniere_page", None)
+        if lien:
+            url = lien.group(0).rstrip(".,;)»")
+            if aria_web.a_demander(url):          # un lien que tu donnes toi-même : c'est ton accord
+                aria_web.CONNUS.add(aria_web.nom_de_site(url))
+            try:
+                with console.status(f"[cyan]🌐 Je lis {aria_web.domaine(url)}…[/]", spinner="dots"):
+                    page = aria_web.lire_page(url, aria_veille_web.TEXTE_LU)
+            except aria_web.ErreurWeb as e:
+                self.voix.parler(f"Je n'ai pas pu lire cette page : {e}.", style="yellow", brut=True)
+                return
+        elif not page:
+            self.voix.parler("Quelle page ? Colle son lien, par exemple « surveille le prix de https://… » "
+                             "ou « préviens-moi si cette page change https://… ».")
+            return
+        genre = "prix" if contient(phrase, ["prix", "baisse", "descend", "moins cher", "produit"]) else "page"
+        seuil = None
+        sans_lien = re.sub(r"https?://\S+", " ", brute.lower())        # les virgules comptent : « 299,99 »
+        m = re.search(r"\b(?:sous|moins de|en dessous de|inf[ée]rieur [àa])\s+(\d[\d\s ]*(?:[.,]\d{1,2})?)",
+                      sans_lien)
+        if m:
+            seuil = aria_web._nombre(m.group(1))
+            genre = "prix"
+        if genre == "prix" and page.get("prix") is None:
+            self.voix.parler("Je ne trouve pas de prix sur cette page. Je surveille plutôt ses changements ?", brut=True)
+            if not self.confirmer():
+                self.voix.parler("D'accord, je ne surveille rien.")
+                return
+            genre, seuil = "page", None
+        entree = aria_veille_web.ajouter(page, genre, seuil)
+        if genre == "prix":
+            detail = f"actuellement {aria_veille_web.euros(page['prix'])}"
+            quand = (f"quand il passera sous {aria_veille_web.euros(seuil)}" if seuil is not None
+                     else "s'il baisse")
+            self.voix.parler(f"C'est noté (n° {entree['id']}) : je surveille le prix de « {entree['titre']} », "
+                             f"{detail}. Je relis la page une fois par jour quand je suis ouverte et je te préviens "
+                             f"{quand}.", brut=True)
+            console.print(Text("Vérifie que c'est bien le bon prix : sur certaines pages, je peux en "
+                               "attraper un autre (livraison, accessoire).", style="dim"))
+        else:
+            self.voix.parler(f"C'est noté (n° {entree['id']}) : je surveille « {entree['titre']} ». Je la relis une "
+                             "fois par jour quand je suis ouverte et je te dis ce qui a changé.", brut=True)
 
     # ---------------- liste de sites (interdits, mode « demander ») ----------------
 
