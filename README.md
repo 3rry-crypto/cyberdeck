@@ -458,6 +458,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
     « lance mon jeu » (`./build/mana` depuis le dossier du jeu).
   - Quand tu lui parles du jeu, le modèle reçoit son état réel (commits, notes) : elle sait où tu en étais.
   - Réglages : config.json › `jeu` (dossier vide = « Moteur de jeu/mana-world » sur Donnees ou la clé).
+- **v0.46.2** : ARIA laisse Ollama à Écho pendant une partie.
+  - Curiosité et ménage automatique en pause tant que Mana World tourne (gemma3 ne traite qu'une
+    demande à la fois : sinon Écho attendait jusqu'à 2 min).
+  - Au lancement du jeu, ARIA transmet son modèle à Écho (`MANA_ECHO_MODELE`) : un seul modèle en mémoire.
 
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,

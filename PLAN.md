@@ -169,8 +169,13 @@ Proposées le 06/12/2026, par ordre d'intérêt :
    (openWakeWord, léger sur le processeur). À régler avec la télé allumée (sensibilité, faux réveils).
 3. **ARIA ↔ Mana World** — ✅ FAIT (v0.46) : état du dépôt en lecture seule, notes de développement,
    jeu repéré au lancement et à la fin, compiler (avec confirmation) et lancer, fenêtre 🎮.
-4. **Écho avec le vrai modèle dans le jeu** — le module est intégré mais jamais essayé avec gemma3 en
-   vrai, ni sur Windows chez tes amis (client HTTP, Ollama distant ou mode secours).
+4. **Écho avec le vrai modèle dans le jeu** — 🔶 EN COURS (branche `echo-modele` du jeu, v0.46.2 d'ARIA) :
+   essayé avec gemma3 (bon français, ~20–35 s par réponse sur le processeur), choix automatique du modèle,
+   `assets/echo/reglages.txt` (modèle, Ollama d'un autre PC), plus d'invention sur les noms inconnus,
+   ARIA en pause pendant les parties. Reste : essai en jeu par toi, puis Windows chez tes amis
+   (compilation MinGW non installée ici).
+   - Constat : gemma3 ne réutilise pas son cache dès que le prompt change d'un seul mot (attention à
+     fenêtre glissante) ; le préchauffage d'ARIA ne lui fait donc gagner que le chargement du modèle.
 5. **Alertes sur ton téléphone** — les alertes importantes (batterie, mail de sécurité, rappel, prix
    surveillé) envoyées sur ton iPhone via ntfy (application gratuite, sans compte).
 6. **Fenêtre « Veilles »** — dans PARAMÈTRES : pages surveillées (prix, changements), expéditeurs de mails

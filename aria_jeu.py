@@ -37,6 +37,8 @@ class ErreurJeu(Exception):
 def reglages(config: dict | None) -> dict:
     r = dict(DEFAUTS)
     r.update((config or {}).get("jeu", {}))
+    # le modèle d'ARIA, transmis à Écho au lancement : un seul modèle chargé dans Ollama
+    r.setdefault("modele_echo", ((config or {}).get("ia_locale") or {}).get("modele", ""))
     return r
 
 
@@ -250,8 +252,11 @@ def lancer(r: dict, arguments: list[str] | None = None, copie: Path | None = Non
     exe = d / r["executable"]
     if not exe.exists():
         raise ErreurJeu(f"{r['executable']} n'existe pas : compile d'abord")
+    env = dict(os.environ)
+    if r.get("modele_echo"):
+        env["MANA_ECHO_MODELE"] = r["modele_echo"]   # lu par Écho (assets/echo/reglages.txt sinon)
     p = subprocess.Popen([str(exe), *(arguments or [])], cwd=d, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     return p.pid
 
 

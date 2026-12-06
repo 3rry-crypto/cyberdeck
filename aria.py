@@ -829,6 +829,10 @@ class Aria:
         if reussi and self.journal_tous_les and len(self.cerveau.session) >= self.journal_tous_les:
             self.ecrire_journal()
 
+    def jeu_lance(self) -> bool:
+        """Mana World tourne (vu par le surveillant, toutes les 10 s) : ARIA laisse Ollama à Écho."""
+        return self.surveillant_jeu.pid is not None
+
     def verifier_alertes(self, capteurs: dict) -> None:
         """Le bilan surveillé : chaque problème est annoncé une fois, avec un conseil
         (la batterie prévient à chaque palier, voir Surveillance dans aria_core.py)."""
@@ -848,7 +852,8 @@ class Aria:
                 self.voix.parler(alerte, style="bold magenta", brut=True)
                 self.notifier(alerte)
             # curiosité : quand tu ne lui parles plus depuis un moment, elle va se renseigner toute seule
-            if self.cerveau_pret:
+            # (pas pendant une partie : Écho, dans le jeu, a besoin d'Ollama pour elle seule)
+            if self.cerveau_pret and not self.jeu_lance():
                 self.curiosite.lancer_si_besoin(capteurs, time.time() - self.derniere_activite, self.journal,
                                                 self.memoire.get("utilisateur") or "opérateur", self.prechauffer)
             for d in self.curiosite.trouvailles():            # une ligne discrète (sans voix)
@@ -856,6 +861,7 @@ class Aria:
                                  "Je t'en parlerai, ou demande-moi « tes découvertes ».", style="dim", brut=True)
         # ménage de la mémoire : une fois par semaine, quand tu es loin, elle prépare des propositions
         if (self.cerveau_pret and not self.menage["en_cours"] and not self.curiosite.en_cours
+                and not self.jeu_lance()
                 and len(self.journal) >= 8 and time.time() - self.derniere_activite > 15 * 60):
             dernier = self.memoire.get("dernier_menage", "")
             if not dernier or (datetime.now() - datetime.fromisoformat(dernier)).days >= 7:
