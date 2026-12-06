@@ -4,6 +4,7 @@
 #
 #   ./demarrage.sh               installe (interface classique, fenêtre normale)
 #   ./demarrage.sh --tui         installe l'interface Textual (aria_tui.py)
+#   ./demarrage.sh --qt          installe l'interface graphique Qt (aria_qt.py, sans terminal)
 #   ./demarrage.sh --plein-ecran Konsole en plein écran (combinable avec --tui)
 #   ./demarrage.sh --retirer     désinstalle
 #   ./demarrage.sh --etat        indique si c'est installé
@@ -22,6 +23,7 @@ for option in "$@"; do
   case "$option" in
     --plein-ecran) PLEIN_ECRAN=1 ;;
     --tui)         PROGRAMME="aria_tui.py" ;;
+    --qt)          PROGRAMME="aria_qt.py" ;;
     --retirer)
       if [ -f "$RACCOURCI" ]; then
         rm "$RACCOURCI"
@@ -42,7 +44,7 @@ for option in "$@"; do
       ;;
     *)
       echo "Option inconnue : $option"
-      echo "Usage : $0 [--tui] [--plein-ecran] | --retirer | --etat"
+      echo "Usage : $0 [--tui | --qt] [--plein-ecran] | --retirer | --etat"
       exit 1
       ;;
   esac
@@ -53,7 +55,7 @@ if [ ! -f "$DOSSIER/$PROGRAMME" ]; then
   echo "✘ $PROGRAMME introuvable dans $DOSSIER"
   exit 1
 fi
-if ! command -v konsole >/dev/null 2>&1; then
+if [ "$PROGRAMME" != "aria_qt.py" ] && ! command -v konsole >/dev/null 2>&1; then
   echo "✘ Konsole n'est pas installé (sudo apt install konsole)"
   exit 1
 fi
@@ -66,11 +68,23 @@ if [ "$PROGRAMME" = "aria_tui.py" ] && ! python3 -c "import textual" 2>/dev/null
   exit 1
 fi
 
+if [ "$PROGRAMME" = "aria_qt.py" ] && ! python3 -c "import PySide6.QtWidgets" 2>/dev/null; then
+  echo "✘ Il manque Qt : sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtgui python3-pyside6.qtcore"
+  exit 1
+fi
+
 OPTIONS="--hide-menubar --hide-tabbar"
 [ "$PLEIN_ECRAN" = 1 ] && OPTIONS="$OPTIONS --fullscreen"
 
 # Après la mise en veille d'ARIA, le terminal reste ouvert (exec bash).
 COMMANDE="cd '$DOSSIER' && python3 $PROGRAMME; exec bash"
+
+EXEC="konsole $OPTIONS -e bash -c \"$COMMANDE\""
+ICONE="utilities-terminal"
+if [ "$PROGRAMME" = "aria_qt.py" ]; then   # fenêtre Qt : pas de terminal
+  EXEC="bash -c \"cd '$DOSSIER' && python3 aria_qt.py\""
+  [ -f "$HOME/.local/share/cyberdeck/visage/bouche_0.png" ] && ICONE="$HOME/.local/share/cyberdeck/visage/bouche_0.png"
+fi
 
 # --- Création du raccourci de démarrage -------------------------------------
 mkdir -p "$AUTOSTART"
@@ -79,8 +93,8 @@ cat > "$RACCOURCI" <<EOF
 Type=Application
 Name=ARIA
 Comment=Intelligence domestique du cyberdeck
-Exec=konsole $OPTIONS -e bash -c "$COMMANDE"
-Icon=utilities-terminal
+Exec=$EXEC
+Icon=$ICONE
 Terminal=false
 X-KDE-autostart-after=panel
 X-GNOME-Autostart-enabled=true
@@ -89,7 +103,11 @@ EOF
 echo "✔ ARIA se lancera automatiquement à la prochaine ouverture de session."
 echo "  Raccourci : $RACCOURCI"
 [ "$PLEIN_ECRAN" = 1 ] && echo "  Mode plein écran : Ctrl+Maj+F pour en sortir."
-[ "$PROGRAMME" = "aria_tui.py" ] && echo "  Interface : Textual (aria_tui.py)" || echo "  Interface : classique (aria.py)"
+case "$PROGRAMME" in
+  aria_tui.py) echo "  Interface : Textual (aria_tui.py)" ;;
+  aria_qt.py)  echo "  Interface : graphique Qt (aria_qt.py), en veille dans la barre des tâches" ;;
+  *)           echo "  Interface : classique (aria.py)" ;;
+esac
 echo "  Pour annuler : $0 --retirer"
 
 # --- Ollama : démarre-t-il tout seul ? --------------------------------------

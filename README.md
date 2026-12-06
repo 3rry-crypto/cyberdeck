@@ -13,6 +13,7 @@
 | `installer_voix.sh` | Installe la voix (une seule fois) |
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
+| `aria_qt.py` | Interface graphique (Qt) avec visage animé, réutilise `aria.py` |
 | `config.json` | Personnalité, programmes, visite, connaissances |
 | `demarrage.sh` | Lancement automatique à l'ouverture de session KDE |
 
@@ -27,7 +28,27 @@ python3 aria.py            # avec animations
 python3 aria.py --rapide   # sans animations
 ```
 
-## Interface Textual (recommandée)
+## Interface graphique Qt (visage animé)
+
+```bash
+sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtgui python3-pyside6.qtcore
+python3 aria_qt.py
+```
+
+Une vraie fenêtre KDE : le visage d'ARIA à gauche, la discussion au centre, l'état du deck,
+le bilan et les programmes à droite. Mêmes raccourcis que l'interface Textual (F1 à F8, Échap, Ctrl+L),
+F8 ouvre les mails dans un tableau. Fermer la fenêtre la laisse en veille dans la barre des tâches ;
+Ctrl+Q (ou « quitter ») l'éteint. `--rapide` désactive l'effet machine à écrire.
+
+Le visage vient de portraits PNG **personnels, hors du dépôt**, dans `~/.local/share/cyberdeck/visage/` :
+`bouche_0.png` (repos) à `bouche_3.png` (bouche grande ouverte) et `cligne.png` (yeux fermés).
+La bouche suit le volume de la voix Piper (ou bouge pendant l'écriture si la voix est coupée),
+les yeux clignent, un halo magenta pulse quand ARIA réfléchit. Sans portraits, un visage
+holographique simple est dessiné à la place.
+
+`./demarrage.sh --qt` la lance à l'ouverture de session (sans terminal).
+
+## Interface Textual
 
 ```bash
 sudo apt install python3-textual
@@ -226,6 +247,7 @@ moyenne de la semaine, et les 7 derniers jours. ARIA note chaque décharge quand
 
 ```bash
 ./demarrage.sh                      # interface classique (aria.py)
+./demarrage.sh --qt                 # interface graphique Qt (aria_qt.py), sans terminal
 ./demarrage.sh --tui                # interface Textual (aria_tui.py)
 ./demarrage.sh --tui --plein-ecran  # Textual en plein écran (Ctrl+Maj+F pour en sortir)
 ./demarrage.sh --etat         # vérifier si c'est installé
@@ -303,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20** : interface graphique Qt (`aria_qt.py`) avec visage animé synchronisé sur la voix, veille dans la barre des tâches, `demarrage.sh --qt`.
 - **v0.19** : vocabulaire de l'écoute (mots anglais, applis, « apprends le mot … ») avec correction, sites web et recherches YouTube / Google.
 - **v0.18** : parcourir les mails : pages, « lis le suivant », une seule boîte, navigateur F8 (flèches + Entrée).
 - **v0.17.1** : on compte surtout les non-lus de la semaine ; message plus clair quand le mot de passe est refusé.

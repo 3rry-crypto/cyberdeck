@@ -130,6 +130,31 @@ class Parole:
         self._occupee = threading.Event()
         # Comment dire certains mots : {"j3rry": "Jerry"} (réglé par ARIA, commande « prononce mon nom »)
         self.prononciations: dict[str, str] = {}
+        # Volume de ce qui est joué, tranche par tranche de 40 ms : (heure de lecture, niveau 0-1).
+        # Sert au visage de l'interface Qt (lèvres synchronisées) ; inutile ailleurs.
+        self._enveloppe: deque = deque(maxlen=3000)
+        self._fin_enveloppe = 0.0
+
+    def niveau(self) -> float:
+        """Volume de la voix à cet instant (0 = silence, 1 = fort)."""
+        maintenant = time.time()
+        while self._enveloppe and self._enveloppe[0][0] < maintenant - 0.04:
+            self._enveloppe.popleft()
+        if self._enveloppe and self._enveloppe[0][0] <= maintenant:
+            return self._enveloppe[0][1]
+        return 0.0
+
+    def _noter_enveloppe(self, donnees: bytes, frequence: int, canaux: int) -> None:
+        echantillons = array("h")
+        echantillons.frombytes(donnees[: len(donnees) // 2 * 2])
+        pas = max(1, int(frequence * canaux * 0.04))
+        debut = max(time.time() + 0.08, self._fin_enveloppe)   # ~80 ms de latence d'aplay
+        for i in range(0, len(echantillons), pas):
+            bloc = echantillons[i:i + pas]
+            moyenne = (sum(x * x for x in bloc) / len(bloc)) ** 0.5 if bloc else 0.0
+            self._enveloppe.append((debut, min(1.0, moyenne / 5000.0)))
+            debut += pas / (frequence * canaux)
+        self._fin_enveloppe = debut
 
     def charger(self) -> str | None:
         """Charge la voix. None si tout va bien, sinon la raison."""
@@ -169,6 +194,8 @@ class Parole:
     def taire(self) -> None:
         """Arrête de parler tout de suite (phrase en cours + phrases en attente)."""
         self._generation += 1
+        self._enveloppe.clear()
+        self._fin_enveloppe = 0.0
         while not self._file.empty():
             try:
                 self._file.get_nowait()
@@ -209,6 +236,7 @@ class Parole:
                     [self.lecteur, "-q", "-t", "raw", "-f", "S16_LE",
                      "-r", str(morceau.sample_rate), "-c", str(morceau.sample_channels)],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._noter_enveloppe(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels)
             try:
                 self._processus.stdin.write(morceau.audio_int16_bytes)
                 self._processus.stdin.flush()
