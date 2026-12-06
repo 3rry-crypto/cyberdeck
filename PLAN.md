@@ -69,7 +69,42 @@ télécharger un programme.
 
 ---
 
-## 3. Mails : à surveiller
+## 3. Noter et modifier mes rendez-vous (calendrier iCloud)
+
+**Aujourd'hui** (v0.22) : `aria_agenda.py` lit le calendrier Apple en CalDAV, en lecture seule
+(« mon agenda », « demain », « prochain rendez-vous », F10). Il réutilise le mot de passe pour app
+du compte mail iCloud.
+
+**Le plan**
+1. **Écrire dans le calendrier** (`aria_agenda.py`) : CalDAV permet d'ajouter un rendez-vous
+   (un fichier `.ics` envoyé par `PUT` dans le calendrier choisi), de le modifier (même `PUT`, avec
+   l'`ETag` lu juste avant : si le RDV a changé entre-temps sur ton iPhone, ARIA s'arrête au lieu
+   d'écraser) et de le supprimer (`DELETE`, avec le même contrôle). Aucune bibliothèque à installer.
+   Un identifiant unique par RDV créé, pour ne jamais toucher à un autre événement par erreur.
+2. **À la voix ou au clavier**
+   - « note un rendez-vous chez le dentiste mardi à 14h30 » ;
+   - « ajoute réunion Katzen le 12 décembre de 10h à 11h30 au bureau » ;
+   - « déplace le dentiste à jeudi 16h », « annule le rendez-vous de demain matin » ;
+   - « rappelle-moi 1 heure avant » : une alarme dans le RDV, qui sonne aussi sur ton iPhone.
+   Les dates sont comprises par des règles (« demain », « mardi prochain », « le 12 », « dans 3 jours »,
+   « 14h30 »), comme pour les rappels, pas devinées par le modèle.
+3. **Une fenêtre Agenda dans l'interface Qt** (F10, qui aujourd'hui liste seulement) :
+   - vue de la semaine / du mois, avec la couleur de chaque calendrier iCloud ;
+   - bouton « + Nouveau RDV » : titre, date, heure de début et de fin (ou journée entière), lieu,
+     calendrier, rappel, notes ;
+   - double-clic sur un RDV pour le modifier, bouton « Supprimer ».
+4. **Toujours après confirmation** : ARIA répète le RDV compris (« mardi 9 décembre, 14h30–15h30,
+   Dentiste, calendrier Perso. Je l'ajoute ? »). Suppression : confirmation, et le RDV supprimé est
+   gardé dans `~/.config/cyberdeck/agenda_corbeille.json` pour pouvoir le recréer.
+5. **Garde-fous** : jamais d'invitation envoyée à d'autres personnes (pas de participants) ;
+   les RDV partagés par quelqu'un d'autre restent en lecture seule ; rien n'est modifié sans « oui ».
+
+Tests : faux serveur CalDAV local (ajout, modification, conflit d'ETag, suppression), puis un essai
+sur ton vrai compte, par toi, avec un RDV de test.
+
+---
+
+## 4. Mails : à surveiller
 - La 1re boîte Gmail (pas coreljulien95) a refusé un déplacement vers la corbeille. La v0.27.1 affiche
   maintenant le texte du refus : le noter s'il revient. Piste : Gmail › Paramètres › Libellés ›
   « Afficher dans IMAP » coché pour la Corbeille.
