@@ -500,8 +500,13 @@ class Aria:
         # 0. Un rappel ou un minuteur (« rappelle-moi dans 10 minutes de… »)
         if self.rappel(sans_nom, original or phrase):
             return
+        # Le sujet du message précédent : un « suivant » tout seul juste après un mail = mail suivant,
+        # sinon c'est la musique (morceau suivant).
+        self.sujet_precedent = getattr(self, "sujet_courant", None)
+        self.sujet_courant = None
         # 0 bis. « lis le 2 », « résume le premier » juste après « mes mails »
         if self.mail_par_numero(sans_nom) or self.naviguer_mails(sans_nom):
+            self.sujet_courant = "mails"
             return
         # 0 bis. Une action sur le deck (son, luminosité, dossiers, écran…) : confirmée.
         action = self.outils.comprendre(sans_nom)
@@ -520,6 +525,8 @@ class Aria:
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
+                if fonction in (self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail):
+                    self.sujet_courant = "mails"
                 fonction(sans_nom)
                 return
         # 2. Base de connaissances (config.json). Si le modèle est disponible, seulement
@@ -1018,6 +1025,11 @@ class Aria:
                 self.voix.parler("Cette page n'existe pas.")
             return True
         courant = getattr(self, "mail_courant", 0)
+        # « suivant » / « précédent » tout seuls servent aussi pour la musique : on ne les prend pour
+        # les mails que si le message d'avant parlait de mails.
+        if phrase in ("suivant", "le suivant", "precedent", "le precedent") \
+                and getattr(self, "sujet_precedent", None) != "mails":
+            return False
         if courant and phrase in ("suivant", "le suivant", "lis le suivant", "mail suivant", "lis la suite",
                                   "le mail suivant", "lis le mail suivant", "message suivant"):
             if courant >= len(self.derniers_mails):

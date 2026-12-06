@@ -30,11 +30,12 @@ from collections import deque
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal, Slot
+    from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, Signal, Slot
     from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen,
                                QPixmap, QRadialGradient, QShortcut, QTextCursor)
     from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QGridLayout, QHBoxLayout,
-                                   QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton,
+                                   QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
+                                   QMainWindow, QMenu, QPushButton,
                                    QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
                                    QTextBrowser, QVBoxLayout, QWidget)
 except ImportError:
@@ -253,6 +254,15 @@ class AriaQt(aria.Aria):
     def cmd_effacer(self, _phrase: str) -> None:
         aria.console.clear()
 
+    def cmd_applications(self, _phrase: str) -> None:
+        apps = self.outils.applications(relire=True)
+        if not apps:
+            self.voix.parler("Je ne trouve aucune application installée.")
+            return
+        self.f.depuis_moteur(self.f.ouvrir_applications, apps)
+        self.voix.parler(f"Voici tes {len(apps)} applications. Double-clic sur l'une d'elles, "
+                         "ou dis « lance », suivi du nom : je te demanderai toujours avant.")
+
     def cmd_mails(self, phrase: str) -> None:
         super().cmd_mails(phrase)
         if self.f.ouvrir_mails_apres:
@@ -442,6 +452,90 @@ class Visage(QWidget):
 # Les mails (F8) : tableau, Entrée lire, R résumer, Échap fermer
 # --------------------------------------------------------------------------
 
+def preparer_icones() -> None:
+    """Hors de KDE (ou si Qt n'a pas l'intégration Plasma), on lui indique où sont les icônes."""
+    dossiers = [str(Path.home() / ".local/share/icons"), "/usr/share/icons", "/usr/share/pixmaps"]
+    QIcon.setThemeSearchPaths(list(dict.fromkeys(QIcon.themeSearchPaths() + dossiers)))
+    QIcon.setFallbackSearchPaths(["/usr/share/pixmaps"])
+    if not QIcon.themeName():
+        QIcon.setThemeName("breeze-dark")
+    QIcon.setFallbackThemeName("hicolor")
+
+
+def icone_application(fiche: Path) -> QIcon:
+    """L'icône indiquée dans la fiche .desktop (nom du thème KDE ou chemin d'image)."""
+    try:
+        for ligne in fiche.read_text(errors="ignore").splitlines():
+            if ligne.startswith("Icon="):
+                nom = ligne[5:].strip()
+                icone = QIcon(nom) if nom.startswith("/") else QIcon.fromTheme(nom)
+                if not icone.isNull():
+                    return icone
+                break
+    except OSError:
+        pass
+    return QIcon.fromTheme("application-x-executable")
+
+
+class DialogueApplications(QDialog):
+    """Grille d'icônes : recherche en haut, double-clic ou Entrée pour lancer (ARIA confirme)."""
+
+    def __init__(self, parent, apps):
+        super().__init__(parent)
+        self.setWindowTitle(f"▦ Mes applications ({len(apps)})")
+        self.resize(980, 640)
+        self.choix = None
+        self.recherche = QLineEdit(placeholderText="Rechercher une application…")
+        self.recherche.textChanged.connect(self.filtrer)
+        self.liste = QListWidget()
+        self.liste.setViewMode(QListView.IconMode)
+        self.liste.setResizeMode(QListView.Adjust)
+        self.liste.setMovement(QListView.Static)
+        self.liste.setIconSize(QSize(48, 48))
+        self.liste.setGridSize(QSize(132, 104))
+        self.liste.setWordWrap(True)
+        self.liste.setTextElideMode(Qt.ElideNone)
+        self.liste.setSpacing(4)
+        for app in apps:
+            item = QListWidgetItem(icone_application(app.fiche), app.nom)
+            item.setToolTip(app.description or app.nom)
+            item.setSizeHint(QSize(124, 100))
+            self.liste.addItem(item)
+        self.liste.itemActivated.connect(self.lancer)
+        aide = QLabel("Double-clic ou Entrée : lancer (ARIA te demande avant)  ·  tape pour filtrer  ·  Échap : fermer")
+        aide.setObjectName("aide")
+        boite = QVBoxLayout(self)
+        boite.addWidget(self.recherche)
+        boite.addWidget(self.liste, 1)
+        boite.addWidget(aide)
+        self.recherche.setFocus()
+
+    def filtrer(self, texte: str) -> None:
+        cible = aria_core.normaliser(texte)
+        premier = None
+        for i in range(self.liste.count()):
+            item = self.liste.item(i)
+            visible = not cible or cible in aria_core.normaliser(item.text() + " " + item.toolTip())
+            item.setHidden(not visible)
+            if visible and premier is None:
+                premier = item
+        if premier is not None:
+            self.liste.setCurrentItem(premier)
+
+    def lancer(self, item) -> None:
+        self.choix = item.text()
+        self.accept()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.liste.currentItem() \
+                and not self.liste.currentItem().isHidden():
+            self.lancer(self.liste.currentItem())
+        elif e.key() in (Qt.Key_Down, Qt.Key_Up) and self.recherche.hasFocus():
+            self.liste.setFocus()
+        else:
+            super().keyPressEvent(e)
+
+
 class DialogueMails(QDialog):
     def __init__(self, parent, mails: list[dict], quand, position: int, ouverts: set):
         super().__init__(parent)
@@ -516,6 +610,10 @@ QPushButton.raccourci {{ background: #1a1030; color: {MAGENTA}; border-color: #5
 QPushButton#ecouter {{ background: #0d2a1a; color: {VERT}; border-color: #2a6a3a; text-align: center; }}
 QTableWidget {{ background: {FOND}; color: {TEXTE_DEFAUT}; gridline-color: #14303c;
                alternate-background-color: #0a121c; selection-background-color: #1e6f86; }}
+QListWidget {{ background: {FOND}; color: {TEXTE_DEFAUT}; border: 1px solid #1e6f86; border-radius: 6px; }}
+QListWidget::item {{ border-radius: 6px; }}
+QListWidget::item:hover {{ background: #0d1a26; }}
+QListWidget::item:selected {{ background: #1e6f86; color: white; }}
 QHeaderView::section {{ background: #0d1a26; color: {CYAN}; border: none; padding: 4px; }}
 QScrollBar:vertical {{ background: {FOND}; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #1e6f86; border-radius: 4px; min-height: 30px; }}
@@ -708,9 +806,20 @@ class FenetreAria(QMainWindow):
             self.pont.appel.emit(fonction, args)
 
     def ecrire(self, contenu) -> None:
-        largeur = 70 if not isinstance(contenu, (str, Text)) else None
+        largeur = self.colonnes() if not isinstance(contenu, (str, Text)) else None
         self.discussion.append(f'<div style="white-space:pre-wrap">{vers_html(contenu, largeur)}</div>')
         self.discussion.moveCursor(QTextCursor.End)
+
+    def ouvrir_applications(self, apps) -> None:
+        dialogue = DialogueApplications(self, apps)
+        if dialogue.exec() and dialogue.choix:
+            self.envoyer(f"lance {dialogue.choix}")
+        self.saisie.setFocus()
+
+    def colonnes(self) -> int:
+        """Nombre de caractères qui tiennent dans la discussion (pour les tableaux)."""
+        largeur = self.discussion.viewport().width() - 24
+        return max(50, largeur // max(1, self.discussion.fontMetrics().horizontalAdvance("M")))
 
     def ligne_en_cours(self, contenu) -> None:
         self.ecrit = contenu is not None
@@ -905,6 +1014,7 @@ def main() -> None:
     app.setApplicationName("ARIA")
     app.setDesktopFileName("aria")
     app.setQuitOnLastWindowClosed(False)   # fermer la fenêtre = veille, pas extinction
+    preparer_icones()
     fenetre = FenetreAria()
     fenetre.show()
     fenetre.demarrer_moteur()
