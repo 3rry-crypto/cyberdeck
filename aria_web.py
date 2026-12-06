@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""ARIA sur internet, en lecture seule.
+
+Elle lit (Wikipédia, une recherche DuckDuckGo, une page, des flux d'actualité) et résume.
+Elle n'envoie jamais de formulaire, ne se connecte à aucun compte, n'achète rien,
+ne télécharge aucun programme : uniquement des pages texte (HTML, JSON, RSS).
+
+    python3 aria_web.py wiki cyberdeck
+    python3 aria_web.py cherche meilleur clavier mécanique
+    python3 aria_web.py page https://exemple.fr
+    python3 aria_web.py actus
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
+
+AGENT = "ARIA-cyberdeck/1.0 (assistant personnel, lecture seule)"
+TAILLE_MAX = 3 * 2**20        # on ne lit jamais plus de 3 Mo
+TYPES_LUS = ("text/html", "application/xhtml", "text/plain", "application/json", "application/rss",
+             "application/atom", "application/xml", "text/xml")
+
+FLUX_PAR_DEFAUT = {
+    "France Info": "https://www.francetvinfo.fr/titres.rss",
+    "Le Monde": "https://www.lemonde.fr/rss/une.xml",
+    "Numerama (tech)": "https://www.numerama.com/feed/",
+    "Jeuxvideo.com": "https://www.jeuxvideo.com/rss/rss.xml",
+}
+
+
+class ErreurWeb(Exception):
+    pass
+
+
+def telecharger(url: str, delai: int = 10) -> tuple[str, str]:
+    """(texte, url finale). Refuse ce qui n'est pas du texte et ce qui n'est pas http(s)."""
+    if not re.match(r"^https?://", url, re.I):
+        raise ErreurWeb("seules les adresses http(s) sont lues")
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept-Language": "fr,en;q=0.5"})
+    try:
+        with urllib.request.urlopen(req, timeout=delai) as r:
+            genre = (r.headers.get("Content-Type") or "").lower()
+            if genre and not any(genre.startswith(t) for t in TYPES_LUS):
+                raise ErreurWeb(f"ce n'est pas une page de texte ({genre.split(';')[0]})")
+            brut = r.read(TAILLE_MAX + 1)[:TAILLE_MAX]
+            jeu = r.headers.get_content_charset() or "utf-8"
+            return brut.decode(jeu, "replace"), r.geturl()
+    except urllib.error.HTTPError as e:
+        raise ErreurWeb(f"le site a répondu {e.code}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ErreurWeb(f"site injoignable ({getattr(e, 'reason', e)})") from e
+
+
+def _json(url: str, delai: int = 10):
+    texte, _ = telecharger(url, delai)
+    try:
+        return json.loads(texte)
+    except ValueError as e:
+        raise ErreurWeb("réponse illisible") from e
+
+
+# ---------------------------------------------------------------- page -> texte
+
+class _Lecteur(HTMLParser):
+    """Le texte principal d'une page : sans menus, scripts, pieds de page ni publicités."""
+    CACHES = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "iframe",
+              "button", "select", "template"}
+    BLOCS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "blockquote"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.morceaux, self.cache, self.titre, self._dans_titre = [], 0, "", False
+        self.article = []          # le texte dans <article>/<main>, s'il y en a
+        self._article = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self._dans_titre = True
+        if tag in self.CACHES:
+            self.cache += 1
+        if tag in ("article", "main"):
+            self._article += 1
+        if tag in self.BLOCS:
+            self._ajouter("\n")
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._dans_titre = False
+        if tag in self.CACHES:
+            self.cache = max(0, self.cache - 1)
+        if tag in ("article", "main"):
+            self._article = max(0, self._article - 1)
+        if tag in self.BLOCS:
+            self._ajouter("\n")
+
+    def _ajouter(self, texte):
+        self.morceaux.append(texte)
+        if self._article:
+            self.article.append(texte)
+
+    def handle_data(self, data):
+        if self._dans_titre:
+            self.titre += data
+        elif not self.cache:
+            self._ajouter(data)
+
+
+def _propre(texte: str) -> str:
+    texte = re.sub(r"\[(?:\d+|note \d+|réf\. nécessaire|citation nécessaire)\]", "", texte)   # renvois Wikipédia
+    lignes = [re.sub(r"\s+", " ", l).strip() for l in texte.split("\n")]
+    lignes = [l for l in lignes if len(l) > 2]
+    return "\n".join(lignes)
+
+
+def lire_page(url: str, maxi: int = 6000) -> dict:
+    """{titre, texte, url} d'une page web (texte limité à `maxi` caractères)."""
+    source, finale = telecharger(url)
+    if source.lstrip()[:1] in "{[":
+        return {"titre": finale, "texte": source[:maxi], "url": finale}
+    p = _Lecteur()
+    try:
+        p.feed(source)
+    except Exception:
+        return {"titre": finale, "texte": _propre(re.sub(r"<[^>]+>", " ", html.unescape(source)))[:maxi],
+                "url": finale}
+    article = _propre("".join(p.article))
+    texte = article if len(article) > 400 else _propre("".join(p.morceaux))
+    return {"titre": re.sub(r"\s+", " ", p.titre).strip() or finale, "texte": texte[:maxi], "url": finale}
+
+
+# ---------------------------------------------------------------- Wikipédia
+
+def wikipedia(sujet: str, langue: str = "fr") -> dict | None:
+    """Le résumé de l'article le plus proche : {titre, resume, url}, ou None."""
+    base = f"https://{langue}.wikipedia.org"
+    q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": sujet, "format": "json",
+                                "srlimit": 1, "srprop": ""})
+    trouves = _json(f"{base}/w/api.php?{q}").get("query", {}).get("search", [])
+    if not trouves:
+        return None
+    titre = trouves[0]["title"]
+    d = _json(f"{base}/api/rest_v1/page/summary/{urllib.parse.quote(titre.replace(' ', '_'))}")
+    resume = d.get("extract") or ""
+    if not resume or d.get("type") == "disambiguation":
+        return None
+    return {"titre": d.get("title", titre), "resume": resume,
+            "url": d.get("content_urls", {}).get("desktop", {}).get("page", f"{base}/wiki/{titre}")}
+
+
+def premieres_phrases(texte: str, n: int = 3, maxi: int = 450) -> str:
+    phrases = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý0-9«])", texte.strip())
+    sortie = ""
+    for ph in phrases[:n]:
+        if sortie and len(sortie) + len(ph) > maxi:
+            break
+        sortie = f"{sortie} {ph}".strip()
+    return sortie
+
+
+# ---------------------------------------------------------------- recherche
+
+def rechercher(requete: str, n: int = 5) -> list[dict]:
+    """Résultats DuckDuckGo (version « lite », sans pisteur ni publicité gardée) : [{titre, url, extrait}].
+    Si DuckDuckGo demande une vérification anti-robot, on n'insiste pas (ErreurWeb)."""
+    source, _ = telecharger("https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": requete, "kl": "fr-fr"}))
+    if "result-link" not in source:
+        if "anomaly" in source.lower() or "challenge" in source.lower():
+            raise ErreurWeb("DuckDuckGo demande une vérification anti-robot ; réessaie plus tard")
+        return []
+    nettoie = lambda t: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", t or ""))).strip()
+    resultats, courant = [], None
+    for m in re.finditer(r"""<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>(.*?)</a>"""
+                         r"""|<td class=['"]result-snippet['"]>(.*?)</td>""", source, re.S):
+        if m.group(1):
+            url = html.unescape(m.group(1))
+            if "uddg=" in url:
+                url = urllib.parse.unquote(re.search(r"uddg=([^&]+)", url).group(1))
+            if url.startswith("//"):
+                url = "https:" + url
+            if "duckduckgo.com" in url or not url.startswith("http"):
+                courant = None          # publicité ou lien d'aide
+                continue
+            courant = {"titre": nettoie(m.group(2)), "url": url, "extrait": ""}
+            resultats.append(courant)
+        elif courant is not None and not courant["extrait"]:
+            courant["extrait"] = nettoie(m.group(3))
+        if len(resultats) >= n and resultats[-1]["extrait"]:
+            break
+    return resultats[:n]
+
+
+def domaine(url: str) -> str:
+    return urllib.parse.urlparse(url).netloc.removeprefix("www.")
+
+
+# ---------------------------------------------------------------- actualités
+
+def lire_flux(url: str, n: int = 5) -> list[dict]:
+    """Les `n` derniers titres d'un flux RSS ou Atom : [{titre, lien, date, resume}]."""
+    source, _ = telecharger(url)
+    try:
+        racine = ET.fromstring(source.encode("utf-8"))
+    except ET.ParseError as e:
+        raise ErreurWeb("flux illisible") from e
+    articles = []
+    atom = "{http://www.w3.org/2005/Atom}"
+    for item in list(racine.iter("item")) + list(racine.iter(atom + "entry")):
+        titre = (item.findtext("title") or item.findtext(atom + "title") or "").strip()
+        lien = item.findtext("link") or ""
+        if not lien:
+            l = item.find(atom + "link")
+            lien = l.get("href", "") if l is not None else ""
+        date_txt = item.findtext("pubDate") or item.findtext(atom + "updated") or ""
+        try:
+            date = parsedate_to_datetime(date_txt) if "," in date_txt else None
+        except (TypeError, ValueError):
+            date = None
+        resume = item.findtext("description") or item.findtext(atom + "summary") or ""
+        resume = html.unescape(re.sub(r"<[^>]+>", " ", resume))
+        if titre:
+            articles.append({"titre": re.sub(r"\s+", " ", html.unescape(titre)).strip(), "lien": lien.strip(), "date": date,
+                             "resume": re.sub(r"\s+", " ", resume).strip()[:300]})
+        if len(articles) >= n:
+            break
+    return articles
+
+
+def actualites(flux: dict[str, str] | None = None, n: int = 3) -> tuple[dict[str, list[dict]], list[str]]:
+    """{source: titres} pour chaque flux, et les erreurs. Les flux sont lus en parallèle."""
+    import threading
+    flux = flux or FLUX_PAR_DEFAUT
+    sortie, erreurs, verrou = {}, [], threading.Lock()
+
+    def un(nom, url):
+        try:
+            titres = lire_flux(url, n)
+            with verrou:
+                sortie[nom] = titres
+        except ErreurWeb as e:
+            with verrou:
+                erreurs.append(f"{nom} : {e}")
+
+    fils = [threading.Thread(target=un, args=kv, daemon=True) for kv in flux.items()]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join(15)
+    return {nom: sortie[nom] for nom in flux if nom in sortie}, erreurs
+
+
+if __name__ == "__main__":
+    ordre, reste = (sys.argv[1] if len(sys.argv) > 1 else "actus"), " ".join(sys.argv[2:])
+    if ordre == "wiki":
+        print(wikipedia(reste))
+    elif ordre == "cherche":
+        for r in rechercher(reste):
+            print(r)
+    elif ordre == "page":
+        p = lire_page(reste)
+        print(p["titre"], "\n", p["texte"][:1500])
+    else:
+        sources, erreurs = actualites()
+        for nom, titres in sources.items():
+            print(f"== {nom}")
+            for t in titres:
+                print("  -", t["titre"])
+        print(erreurs)

@@ -162,5 +162,19 @@
       ],
       "reponse": "Pourquoi les programmeurs confondent-ils Halloween et Noël ? Parce que OCT 31 = DEC 25."
     }
-  ]
+  ],
+  "web": {
+    "actif": true,
+    "flux": {
+      "France Info": "https://www.francetvinfo.fr/titres.rss",
+      "Le Monde": "https://www.lemonde.fr/rss/une.xml",
+      "Numerama (tech)": "https://www.numerama.com/feed/",
+      "Jeuxvideo.com": "https://www.jeuxvideo.com/rss/rss.xml"
+    }
+  },
+  "briefing": {
+    "actualites": true,
+    "sources_actualites": 2,
+    "batterie_faible": 30
+  }
 }

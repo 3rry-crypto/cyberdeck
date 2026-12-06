@@ -740,9 +740,7 @@ SITES = {
 RECHERCHES = {
     "youtube": ("YouTube", "https://www.youtube.com/results?search_query="),
     "google": ("Google", "https://www.google.com/search?q="),
-    "internet": ("Google", "https://www.google.com/search?q="),
-    "le web": ("Google", "https://www.google.com/search?q="),
-    "wikipedia": ("Wikipédia", "https://fr.wikipedia.org/w/index.php?search="),
+    # « internet », « le web », « wikipédia » : ARIA cherche et lit elle-même (aria_web.py)
     "maps": ("Google Maps", "https://www.google.com/maps/search/"),
     "google maps": ("Google Maps", "https://www.google.com/maps/search/"),
 }

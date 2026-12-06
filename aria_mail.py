@@ -507,6 +507,83 @@ def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dic
     return mails, totaux, erreurs, semaine
 
 
+# ---------------------------------------------------------------- désencombrer
+
+def _desabonnement(valeur: str) -> tuple[str, str]:
+    """En-tête List-Unsubscribe -> (lien web, adresse mail). L'un ou l'autre peut être vide."""
+    liens = re.findall(r"<([^>]+)>", valeur or "") or [v.strip() for v in (valeur or "").split(",")]
+    web = next((l for l in liens if l.lower().startswith("https://")), "")
+    mail = next((l[7:].split("?", 1)[0] for l in liens if l.lower().startswith("mailto:")), "")
+    return web, mail
+
+
+def expediteurs_non_lus(compte: dict, par_paquet: int = 500) -> tuple[int, dict[str, dict]]:
+    """Tous les non-lus d'une boîte, regroupés par expéditeur (en-têtes seulement, rien n'est marqué lu).
+    -> (nombre de non-lus, {adresse: {de, adresse, nombre, dernier, sujet, web, mail_desabo, soupcons}})."""
+    imap = connexion(compte)
+    groupes: dict[str, dict] = {}
+    try:
+        imap.select("INBOX", readonly=True)
+        _, donnees = imap.uid("search", None, "UNSEEN")
+        uids = (donnees[0] or b"").split()
+        for i in range(0, len(uids), par_paquet):
+            paquet = uids[i:i + par_paquet]
+            _, reponse = imap.uid("fetch", b",".join(paquet),
+                                  "(UID BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO SUBJECT DATE LIST-UNSUBSCRIBE)])")
+            for partie in reponse:
+                if not isinstance(partie, tuple):
+                    continue
+                trouve = re.search(rb"UID (\d+)", partie[0])
+                m = _resume_entete(compte, trouve.group(1).decode() if trouve else "?", partie[1])
+                cle = (m["adresse"] or m["de"]).lower()
+                g = groupes.setdefault(cle, {"de": m["de"], "adresse": m["adresse"], "nombre": 0, "dernier": None,
+                                             "sujet": "", "web": "", "mail_desabo": "", "soupcons": [],
+                                             "compte": compte["nom"]})
+                g["nombre"] += 1
+                if m["date"] and (g["dernier"] is None or m["date"] > g["dernier"]):
+                    g["dernier"], g["sujet"], g["de"] = m["date"], m["sujet"], m["de"]
+                if not g["web"] and not g["mail_desabo"]:
+                    entete = email.message_from_bytes(partie[1], policy=policy.default).get("List-Unsubscribe", "")
+                    g["web"], g["mail_desabo"] = _desabonnement(str(entete))
+                if m["soupcons"] and len(m["soupcons"]) > len(g["soupcons"]):
+                    g["soupcons"] = m["soupcons"]
+        return len(uids), groupes
+    except (OSError, imaplib.IMAP4.error) as e:
+        raise ErreurMail(f"{compte['nom']} : {e}") from e
+    finally:
+        _fermer(imap)
+
+
+def tri_par_expediteur(comptes: list[dict] | None = None) -> tuple[int, list[dict], list[str]]:
+    """Toutes les boîtes -> (total des non-lus, expéditeurs du plus bavard au moins bavard, erreurs)."""
+    comptes = charger_comptes() if comptes is None else comptes
+    total, tous, erreurs = 0, {}, []
+    verrou = threading.Lock()
+
+    def un(compte):
+        nonlocal total
+        try:
+            n, groupes = expediteurs_non_lus(compte)
+        except (ErreurMail, socket.timeout, OSError) as e:
+            with verrou:
+                erreurs.append(str(e))
+            return
+        with verrou:
+            total += n
+            for cle, g in groupes.items():
+                if cle in tous:
+                    tous[cle]["nombre"] += g["nombre"]
+                else:
+                    tous[cle] = g
+
+    fils = [threading.Thread(target=un, args=(c,), daemon=True) for c in comptes if c.get("actif", True)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join(300)
+    return total, sorted(tous.values(), key=lambda g: g["nombre"], reverse=True), erreurs
+
+
 # ---------------------------------------------------------------- la veille
 
 # Catégories surveillées au sujet du mail (et à l'expéditeur), mots normalisés.

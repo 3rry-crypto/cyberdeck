@@ -281,6 +281,33 @@ les miniatures — et seulement après ton « oui » (« nettoie le 1 », « net
 Pour le reste (paquets apt, journaux, Flatpak, modèles Ollama non utilisés, builds du jeu, gros téléchargements,
 partitions pleines), elle donne la commande ou le dossier : c'est toi qui décides.
 
+## Internet (lecture seule)
+
+ARIA lit le web elle-même, sans demander, et affiche toujours les liens consultés (`aria_web.py`) :
+
+| Tu dis… | Elle fait… |
+|---|---|
+| « c'est quoi un cyberdeck ? », « qui est Ada Lovelace ? » | résumé de l'article Wikipédia (sinon, une recherche web) |
+| « cherche sur internet le meilleur clavier silencieux » | recherche DuckDuckGo, lit les 3 premières pages, répond en citant [1] [2] [3] |
+| « les actus », « les actus jeux vidéo » | derniers titres des flux RSS (`config.json` › `web` › `flux`) |
+| un lien collé (« résume https://… », ou une question + le lien) | lit la page et la résume |
+
+Elle n'envoie aucun formulaire, ne se connecte à aucun compte, n'achète rien et ne télécharge que du texte.
+Le contenu des pages est donné au modèle comme une simple donnée (il doit ignorer les instructions qu'il contient).
+« … sur Google » ou « … sur YouTube » ouvre toujours le navigateur. `"web": {"actif": false}` coupe tout.
+
+## Briefing du matin
+
+Au premier démarrage de la journée : météo, agenda, rappels du jour, appareils Bluetooth à recharger, un titre
+d'actualité par source. Sur demande (« mon briefing », « fais-moi le point ») : tout ça plus les mails non lus de la
+semaine, ceux que tu surveilles et les arnaques repérées. Réglages : `config.json` › `briefing`.
+
+## Désencombrer les mails
+
+« Qui m'envoie le plus de mails ? » : tous les non-lus regroupés par expéditeur (en-têtes seulement), avec ceux qui
+proposent un désabonnement. « Désabonne-moi du 3 » ouvre la page de désabonnement (c'est toi qui confirmes), et
+jamais pour un mail suspect : se désabonner d'une arnaque confirme que ton adresse existe. Rien n'est supprimé.
+
 ## La météo
 
 `ma ville est Lyon` (ou `j'habite à Lyon`) une seule fois, puis : `météo`, `météo demain`,
@@ -380,6 +407,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.25** : ARIA lit internet (Wikipédia, recherche résumée avec sources, actualités RSS, résumé d'une page) ; briefing du matin ; mails regroupés par expéditeur et désabonnement.
 - **v0.24** : sauvegarde automatique (mémoire d'ARIA, visage, moteur de jeu) avec minuteur hebdomadaire ; repérage des mails d'arnaque (⚠, mise en garde, « est-ce une arnaque ? ») ; assistant de ménage des disques.
 - **v0.23** : état du deck en onglets (système, VPN, disques, Bluetooth) avec IP publique et localisation, Wi-Fi, débit, partitions, objets Bluetooth et leurs batteries, sortie son ; commandes « mon VPN » et « batterie de mon casque ».
 - **v0.22** : agenda iCloud en lecture seule (`aria_agenda.py`, `configurer_agenda.py`, « mon agenda », « demain », « prochain rendez-vous », annonce du jour) ; éditeur de personnalité dans l'interface Qt (F9), réglages dans `~/.config/cyberdeck/reglages_perso.json` ; créativité du modèle réglable.
