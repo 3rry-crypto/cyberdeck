@@ -64,7 +64,7 @@ PAS changer.
 3. ✅ **FAIT (v0.31)** — **Journal du web** : chaque accès (page, recherche, flux, réussi ou non) est noté
    dans `~/.config/cyberdeck/web.jsonl` (date, adresse, pourquoi = ta demande, résultat ; jamais le
    contenu ; 2 Mo max). « qu'as-tu consulté aujourd'hui ? », « … hier / cette semaine / tout »,
-   « efface le journal du web » (confirmé). Coupable dans `config.json` (web › journal).
+   « efface le journal du web » (confirmé). Désactivable dans `config.json` (web › journal).
    C'est le « niveau 4 : internet surveillé ». La météo (Open-Meteo) et l'agenda iCloud n'y sont pas.
 4. **Liste de sites** : sites interdits (`config.json`, section web) et, si tu veux, mode « demander
    avant un site inconnu » (aujourd'hui : « lire sans demander », ton choix).
