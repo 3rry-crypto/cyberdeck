@@ -787,6 +787,7 @@ class Aria:
                                 "[dim](Ctrl+C pour annuler)[/]", spinner="dots"):
                 # Mémoire intelligente : seulement les souvenirs utiles pour CE message
                 choisis = self.memoire_longue.choisir(original, self.journal)
+                choisis = self.souvenirs_a_jour(choisis)
                 # prompt système fixe (gardé en cache par Ollama) + contexte du moment dans le message
                 flux = self.cerveau.demander_flux(original, self.systeme_fixe(),
                                                   self.cerveau.contexte(lire_capteurs(), choisis, original,
@@ -2658,6 +2659,24 @@ class Aria:
         self.voix.parler(dernier["decouverte"], brut=True)
 
     # ---------------- sa mémoire : ménage et fiche ----------------
+
+    def souvenirs_a_jour(self, choisis: list[dict]) -> list[dict]:
+        """Les souvenirs donnés au modèle, avec les noms corrigés sur ta fiche (« Néon Rift » → « Mana-World »),
+        même si le ménage n'a pas encore été fait : le 4b croit le souvenir plutôt que la fiche."""
+        try:
+            paires = (aria_menage_memoire.renommages_de_la_fiche()
+                      + aria_menage_memoire.renommages_par_comparaison(self.journal))
+        except Exception:
+            return choisis
+        if not paires:
+            return choisis
+        sortie = []
+        for e in choisis:
+            texte = e.get("resume", "")
+            for ancien, nouveau in paires:
+                texte = re.sub(rf"\b{re.escape(ancien)}\b", nouveau, texte, flags=re.I)
+            sortie.append(dict(e, resume=texte) if texte != e.get("resume") else e)
+        return sortie
 
     def lancer_menage(self, avec_modele: bool = True, annoncer: bool = True) -> bool:
         """Prépare en arrière-plan les propositions de ménage (rien n'est modifié)."""
