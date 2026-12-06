@@ -3435,9 +3435,9 @@ class Aria:
                 titres = [f"{nom} : {t[0]['titre'].rstrip(' .')}" for nom, t in trouves.items() if t]
                 if not titres:
                     return None
-                return aria_briefing.rubrique("📰", "Actualités", "\n".join(titres),
-                                              "À la une : " + aria_briefing.premiere_phrase(
-                                                  titres[0].split(" : ", 1)[-1], 110).rstrip(".…") + ".")
+                une = aria_briefing.premiere_phrase(titres[0].split(" : ", 1)[-1], 110)
+                une = une if une.endswith(("…", ".", "!", "?")) else une + "."
+                return aria_briefing.rubrique("📰", "Actualités", "\n".join(titres), "À la une : " + une)
             sources["actualites"] = actualites
         return sources
 
