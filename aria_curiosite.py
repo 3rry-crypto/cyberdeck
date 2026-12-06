@@ -20,7 +20,7 @@ import random
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import aria_web
 from aria_core import DOSSIER_MEMOIRE, CerveauIndisponible, normaliser
@@ -115,6 +115,16 @@ def _deja_vu(question: str, anciennes: list[dict]) -> bool:
         if autres and len(mots & autres) / len(mots | autres) >= 0.5:
             return True
     return False
+
+
+def sites_refuses(jours: int = 30) -> set[str]:
+    """Les sites qui ont répondu « erreur 403 » (accès refusé aux robots) ces derniers jours."""
+    try:
+        depuis = datetime.now() - timedelta(days=jours)
+        return {aria_web.domaine(e.get("adresse", "")) for e in aria_web.lire_journal(depuis)
+                if e.get("type") == "page" and str(e.get("resultat", "")).startswith("erreur 403")}
+    except Exception:
+        return set()
 
 
 def est_accueil(url: str) -> bool:
@@ -290,9 +300,13 @@ class Curiosite:
                              and not any(s in aria_web.domaine(r["url"]) for s in PEU_DE_TEXTE)]
             except aria_web.ErreurWeb:
                 return
-            # jamais une page déjà lue pour une découverte ; les pages d'accueil en dernier
+            # jamais une page déjà lue pour une découverte ; ni un PDF (elle ne lit que des pages web), ni un
+            # site qui l'a déjà refusée (erreur 403 : protection anti-robots) ; les pages d'accueil en dernier
             lues = {d.get("source_url", "").rstrip("/") for d in decouvertes()}
-            resultats = [r for r in resultats if r["url"].rstrip("/") not in lues]
+            bloques = sites_refuses()
+            resultats = [r for r in resultats if r["url"].rstrip("/") not in lues
+                         and not re.search(r"\.pdf($|[?#])", r["url"], re.I)
+                         and aria_web.domaine(r["url"]) not in bloques]
             resultats.sort(key=lambda r: est_accueil(r["url"]))
             page = None
             for r in resultats[:5]:

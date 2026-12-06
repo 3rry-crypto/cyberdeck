@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.43.1"
+VERSION = "0.44"
 
 
 def utiliser_venv() -> None:
@@ -515,7 +515,7 @@ class Cerveau:
 
     def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict | None = None,
                        souvenirs_choisis: list[dict] | None = None, journal_vide: bool = True,
-                       premiere_activation: str | None = None) -> str:
+                       premiere_activation: str | None = None, fiche: str = "") -> str:
         """Le prompt système, FIXE pendant toute la conversation : Ollama garde en cache ce qu'il a
         déjà lu tant que chaque question prolonge exactement la précédente (sur le processeur, relire
         ce prompt prend ~15 s). Ce qui change à chaque message (heure, état du deck, souvenirs utiles)
@@ -559,6 +559,7 @@ class Cerveau:
             "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
             f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
             f"{naissance}"
+            f"{fiche}"
             "RÈGLE IMPORTANTE : n'invente jamais de faits sur toi, ton nom, ton créateur, le deck ou "
             "le monde réel. Si on te demande quelque chose que tu ne sais pas, dis-le franchement, "
             "avec un peu d'humour si tu veux.\n"

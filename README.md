@@ -447,6 +447,18 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.44** : sa mémoire mieux tenue.
+  - **🪪 Ma fiche** (`aria_fiche.py`, PARAMÈTRES › Ma fiche, « ma fiche », « ajoute à ma fiche : … ») :
+    quelques faits sûrs sur toi, écrits par toi, toujours donnés au modèle (dans le prompt fixe, donc
+    sans ralentir) ; ils comptent plus que les souvenirs. Fichier `~/.config/cyberdeck/fiche.json`.
+  - **🧹 Ménage de la mémoire** (`aria_menage_memoire.py`, PARAMÈTRES › Ménage ou 📓 Souvenirs › Ménage,
+    « fais le ménage de ta mémoire ») : souvenirs vides (l'heure, « présente-toi », « au revoir »),
+    doublons, « retiens que … » à mettre sur ta fiche, anciens noms (« Néon Rift était un ancien nom »
+    sur la fiche, ou « remplace Néon Rift par Mana World dans tes souvenirs »), et propositions du
+    modèle (décochées : à vérifier). Rien ne change sans ta confirmation. Une fois par semaine, quand
+    tu ne lui parles pas, elle prépare ces propositions et te le signale d'une ligne.
+  - Curiosité : elle saute les PDF et les sites qui lui ont déjà répondu « erreur 403 ».
+
 - **v0.43.1** : elle ne parle plus de toi à la 3e personne en te répondant (« il m'avait demandé… »).
   Ses souvenirs, écrits « j3rry m'a dit qu'il… », lui sont donnés réécrits à la 2e personne
   (« tu m'as dit que tu… », tes mots cités restent entre guillemets). Le résumé du journal ne

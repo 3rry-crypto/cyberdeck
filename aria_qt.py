@@ -945,7 +945,10 @@ class FenetreAria(QMainWindow):
                 ("🎭 Personnalité", "perso", self.ouvrir_personnalite, "Sa personnalité, son bavardage (F9)"),
                 ("🔭 Curiosité", "curiosite", self.ouvrir_curiosite, "Ce qu'elle apprend toute seule sur le web"),
                 ("🌐 Web", "web", self.ouvrir_web, "Ses recherches et les pages lues (F11)"),
-                ("📓 Souvenirs", "souvenirs", self.ouvrir_souvenirs, "Lire et corriger son journal (F12)"))):
+                ("📓 Souvenirs", "souvenirs", self.ouvrir_souvenirs, "Lire et corriger son journal (F12)"),
+                ("🪪 Ma fiche", "fiche", self.ouvrir_fiche, "Ce qu'elle sait de sûr sur toi (toujours lu)"),
+                ("🧹 Ménage", "menage_memoire", self.ouvrir_menage,
+                 "Ses propositions pour ranger sa mémoire (doublons, souvenirs vides, anciens noms)"))):
             b = QPushButton(texte, objectName=nom_objet)
             b.setToolTip(info)
             b.clicked.connect(action)
@@ -1135,6 +1138,20 @@ class FenetreAria(QMainWindow):
         journal = lambda texte: self.ecrire(Text(texte, style="green"))
         self._ouvrir_unique("dialogue_souvenirs",
                             lambda: aria_qt_parametres.DialogueSouvenirs(self, self.moteur, journal))
+
+    def ouvrir_fiche(self) -> None:
+        """🪪 Ce qu'ARIA sait de sûr sur toi (toujours donné au modèle)."""
+        import aria_qt_parametres
+        journal = lambda texte: self.ecrire(Text(texte, style="green"))
+        self._ouvrir_unique("dialogue_fiche",
+                            lambda: aria_qt_parametres.DialogueFiche(self, self.moteur, journal))
+
+    def ouvrir_menage(self) -> None:
+        """🧹 Ses propositions pour ranger sa mémoire."""
+        import aria_qt_parametres
+        journal = lambda texte: self.ecrire(Text(texte, style="green"))
+        self._ouvrir_unique("dialogue_menage",
+                            lambda: aria_qt_parametres.DialogueMenage(self, self.moteur, journal))
 
     def ouvrir_personnalite(self) -> None:
         dialogue = DialoguePersonnalite(self, self.moteur.config)

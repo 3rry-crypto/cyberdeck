@@ -193,8 +193,12 @@ class DialogueSouvenirs(QDialog):
         self.filtre.textChanged.connect(self.afficher)
         nouveau = QPushButton("+ Nouveau souvenir", objectName="principal")
         nouveau.clicked.connect(self.nouveau)
+        menage = QPushButton("🧹 Ménage…")
+        menage.setToolTip("Ses propositions pour ranger sa mémoire")
+        menage.clicked.connect(lambda: parent.ouvrir_menage() if hasattr(parent, "ouvrir_menage") else None)
         haut = QHBoxLayout()
         haut.addWidget(self.filtre, 1)
+        haut.addWidget(menage)
         haut.addWidget(nouveau)
 
         self.table = _tableau(["Date", "Origine", "Souvenir"])
@@ -558,3 +562,217 @@ def html_onglet_curiosite(moteur, capteurs: dict | None) -> str:
                         f'<span style="color:{CYAN}">{h.escape(d["question"])}</span><br>{h.escape(texte)} '
                         f'<a href="{h.escape(d["source_url"])}" style="color:{GRIS}">source</a>')
     return "<br><br>".join(m for m in morceaux if m)
+
+
+# --------------------------------------------------------------------------- Ma fiche
+
+class DialogueFiche(QDialog):
+    """🪪 Ce qu'ARIA sait de sûr sur toi : une ligne par fait, toujours donnée au modèle."""
+
+    def __init__(self, parent, moteur, journal=None):
+        super().__init__(parent)
+        import aria_fiche
+        self.af = aria_fiche
+        self.moteur = moteur
+        self.journal_discussion = journal or (lambda _t: None)
+        self.setWindowTitle("🪪 Ma fiche : ce qu'ARIA sait de sûr sur toi")
+        self.setStyleSheet(STYLE_PARAMETRES)
+        self.resize(760, 520)
+        titre = QLabel("Une ligne par fait, écrite par toi (« je » = toi).", objectName="titre_fenetre")
+        aide = QLabel("Exemples : « Mon jeu vidéo s'appelle Mana World (Néon Rift était un ancien nom). » · "
+                      "« J'habite à … » · « J'aime la synthwave. » · « Écho est le guide de mon jeu. »\n"
+                      "Elle lit toujours cette fiche, et elle compte plus que ses souvenirs : si un souvenir dit autre "
+                      "chose, c'est la fiche qui a raison. Écrire « X était un ancien nom » permet au 🧹 Ménage de "
+                      f"corriger ses souvenirs. {aria_fiche.MAXI_LIGNES} lignes au plus, restons courts.")
+        aide.setObjectName("aide")
+        aide.setWordWrap(True)
+        self.texte = QPlainTextEdit("\n".join(aria_fiche.charger()))
+        self.texte.setPlaceholderText("Mon jeu vidéo s'appelle Mana World.\nJ'aime la musique synthwave.")
+        self.texte.textChanged.connect(self._compter)
+        self.compte = QLabel(objectName="resume")
+        enregistrer = QPushButton("Enregistrer", objectName="principal")
+        enregistrer.clicked.connect(self.enregistrer)
+        fermer = QPushButton("Fermer")
+        fermer.clicked.connect(self.close)
+        boutons = QHBoxLayout()
+        boutons.addWidget(enregistrer)
+        boutons.addStretch()
+        boutons.addWidget(fermer)
+        boite = QVBoxLayout(self)
+        boite.addWidget(titre)
+        boite.addWidget(aide)
+        boite.addWidget(self.texte, 1)
+        boite.addWidget(self.compte)
+        boite.addLayout(boutons)
+        self._compter()
+
+    def _lignes(self) -> list[str]:
+        return [l for l in self.texte.toPlainText().splitlines() if l.strip()]
+
+    def _compter(self) -> None:
+        lignes = self._lignes()
+        n = sum(len(l) for l in lignes)
+        trop = len(lignes) > self.af.MAXI_LIGNES or n > self.af.MAXI_CARACTERES
+        self.compte.setText(f"{len(lignes)} ligne(s), {n} / {self.af.MAXI_CARACTERES} caractères"
+                            + ("  ·  trop long : la fin ne sera pas gardée" if trop else ""))
+
+    def enregistrer(self) -> None:
+        gardees = self.af.sauver(self._lignes())
+        self.texte.setPlainText("\n".join(gardees))
+        if hasattr(self.moteur, "prechauffer"):
+            self.moteur.prechauffer()          # le prompt système a changé : elle le relit d'avance
+        self.journal_discussion(f"🪪 Fiche enregistrée ({len(gardees)} ligne(s)).")
+
+
+# --------------------------------------------------------------------------- Ménage de la mémoire
+
+class DialogueMenage(QDialog):
+    """🧹 Ses propositions pour ranger sa mémoire : tu coches, tu appliques (avec confirmation)."""
+
+    def __init__(self, parent, moteur, journal=None):
+        super().__init__(parent)
+        import aria_menage_memoire
+        from PySide6.QtCore import QTimer
+        self.amm = aria_menage_memoire
+        self.moteur = moteur
+        self.journal_discussion = journal or (lambda _t: None)
+        self.setWindowTitle("🧹 Ménage de la mémoire d'ARIA")
+        self.setStyleSheet(STYLE_PARAMETRES)
+        self.resize(1150, 620)
+        self.liste: list[dict] = []
+        self.affichees = None
+
+        self.analyser_bouton = QPushButton("🔍 Relire tout le journal (1 à 3 min)")
+        self.analyser_bouton.clicked.connect(lambda: self.analyser(True))
+        rapide = QPushButton("Relecture rapide (sans le modèle)")
+        rapide.clicked.connect(lambda: self.analyser(False))
+        self.ancien = QLineEdit(placeholderText="ancien nom (Néon Rift)")
+        self.nouveau_nom = QLineEdit(placeholderText="nouveau nom (Mana World)")
+        remplacer = QPushButton("Remplacer partout…")
+        remplacer.clicked.connect(self.remplacer)
+        haut = QHBoxLayout()
+        haut.addWidget(self.analyser_bouton)
+        haut.addWidget(rapide)
+        haut.addStretch()
+        haut.addWidget(self.ancien)
+        haut.addWidget(QLabel("→"))
+        haut.addWidget(self.nouveau_nom)
+        haut.addWidget(remplacer)
+
+        self.table = _tableau(["", "Type", "Souvenir actuel", "Proposition (modifiable)", "Pourquoi"])
+        self.table.setWordWrap(True)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.statut = QLabel(objectName="resume")
+        aide = QLabel("Rien ne change tant que tu n'as pas cliqué « Appliquer ». Les propositions du modèle (en jaune) "
+                      "sont décochées : vérifie-les. Double-clic sur une proposition pour la retoucher.")
+        aide.setObjectName("aide")
+        aide.setWordWrap(True)
+        self.appliquer_bouton = QPushButton("Appliquer les propositions cochées…", objectName="principal")
+        self.appliquer_bouton.clicked.connect(self.appliquer)
+        bas = QHBoxLayout()
+        bas.addWidget(self.statut, 1)
+        bas.addWidget(self.appliquer_bouton)
+        boite = QVBoxLayout(self)
+        boite.addLayout(haut)
+        boite.addWidget(aide)
+        boite.addWidget(self.table, 1)
+        boite.addLayout(bas)
+        self.minuterie = QTimer(self, timeout=self.suivre)
+        self.minuterie.start(700)
+        self.suivre()
+
+    def etat(self) -> dict:
+        return getattr(self.moteur, "menage", {"en_cours": False, "etape": "", "suggestions": None})
+
+    def suivre(self) -> None:
+        e = self.etat()
+        self.analyser_bouton.setEnabled(not e["en_cours"])
+        if e["en_cours"]:
+            self.statut.setText("⏳ " + (e.get("etape") or "je relis mon journal…"))
+            return
+        if e["suggestions"] is not self.affichees:
+            self.affichees = e["suggestions"]
+            self.afficher(list(e["suggestions"] or []))
+        if e["suggestions"] is None:
+            self.statut.setText("Pas encore de relecture : clique « Relire tout le journal ». "
+                                "(Elle le fait aussi seule une fois par semaine.)")
+
+    def analyser(self, avec_modele: bool) -> None:
+        if hasattr(self.moteur, "lancer_menage"):
+            self.moteur.lancer_menage(avec_modele=avec_modele, annoncer=False)
+            self.suivre()
+
+    def afficher(self, liste: list[dict]) -> None:
+        self.liste = liste                   # gardée ici : Qt copierait un dict rangé dans une case
+        self.table.setRowCount(len(liste))
+        for i, s in enumerate(liste):
+            coche = QTableWidgetItem()
+            coche.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            coche.setCheckState(Qt.Unchecked if s.get("par_modele") else Qt.Checked)
+            self.table.setItem(i, 0, coche)
+            nom = self.amm.TYPES.get(s["type"], s["type"]) + (" · modèle" if s.get("par_modele") else "")
+            couleur = JAUNE if s.get("par_modele") else {"vide": GRIS, "doublon": GRIS, "fiche": VERT}.get(s["type"], CYAN)
+            self.table.setItem(i, 1, _case(nom, couleur))
+            self.table.setItem(i, 2, _case(s["entree"].get("resume", ""), None, s["entree"].get("resume", "")))
+            prop = QTableWidgetItem(s["nouveau"] if s["nouveau"] else "(l'oublier)")
+            prop.setToolTip(prop.text())
+            if not s["nouveau"]:
+                prop.setFlags(prop.flags() & ~Qt.ItemIsEditable)
+                prop.setForeground(QColor(ROUGE))
+            self.table.setItem(i, 3, prop)
+            self.table.setItem(i, 4, _case(s["raison"], GRIS, s["raison"]))
+        self.table.resizeColumnToContents(0)
+        self.table.resizeColumnToContents(1)
+        self.table.resizeRowsToContents()
+        self.statut.setText(f"{len(liste)} proposition(s)." if liste else "✔ Rien à ranger : le journal est propre.")
+        self.appliquer_bouton.setEnabled(bool(liste))
+
+    def choisies(self) -> list[dict]:
+        sortie = []
+        for i, s in enumerate(self.liste):
+            if self.table.item(i, 0).checkState() != Qt.Checked:
+                continue
+            s = dict(s)                      # même « entree » (le souvenir du journal), texte retouché
+            if s["nouveau"]:
+                texte = " ".join(self.table.item(i, 3).text().split())
+                if not texte:
+                    continue
+                s["nouveau"] = texte
+            sortie.append(s)
+        return sortie
+
+    def remplacer(self) -> None:
+        ancien, nouveau = self.ancien.text().strip(), self.nouveau_nom.text().strip()
+        if not ancien or not nouveau:
+            QMessageBox.information(self, "Remplacer", "Écris l'ancien nom et le nouveau.")
+            return
+        liste = self.amm.remplacements(self.moteur.journal, ancien, nouveau)
+        if not liste:
+            QMessageBox.information(self, "Remplacer", f"Aucun souvenir ne parle de « {ancien} ».")
+            return
+        self.afficher(liste)
+        self.statut.setText(f"{len(liste)} souvenir(s) à renommer : vérifie, puis « Appliquer ».")
+
+    def appliquer(self) -> None:
+        choix = self.choisies()
+        if not choix:
+            QMessageBox.information(self, "Ménage", "Coche au moins une proposition.")
+            return
+        compte = {t: sum(1 for s in choix if s["type"] == t) for t in ("vide", "doublon", "corriger", "fiche")}
+        texte = (f"J'applique ces {len(choix)} changement(s) ?\n\n"
+                 f"• oublier : {compte['vide'] + compte['doublon']} souvenir(s)\n"
+                 f"• corriger : {compte['corriger']} souvenir(s)\n"
+                 f"• ajouter à ta fiche : {compte['fiche']} fait(s)")
+        if QMessageBox.question(self, "Ménage de la mémoire", texte, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        bilan = self.moteur.appliquer_menage(choix)
+        phrase = self.moteur.phrase_bilan_menage(bilan)
+        self.journal_discussion("🧹 " + phrase)
+        restantes = [s for s in self.liste if not any(c["entree"] is s["entree"] for c in choix)
+                     and any(e is s["entree"] for e in self.moteur.journal)]
+        self.affichees = self.etat().get("suggestions")
+        self.afficher(restantes)
+        self.statut.setText(phrase)

@@ -57,6 +57,8 @@ import aria_menage
 import aria_web
 import aria_veille_web
 import aria_curiosite
+import aria_fiche
+import aria_menage_memoire
 import aria_sauvegarde
 import aria_mail
 import aria_meteo
@@ -276,6 +278,8 @@ class Aria:
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
         self.curiosite = aria_curiosite.Curiosite(self.cerveau, self.config.get("curiosite", {}))
+        # ménage de la mémoire : propositions préparées en arrière-plan (voir aria_menage_memoire.py)
+        self.menage = {"en_cours": False, "etape": "", "suggestions": None, "a_annoncer": False}
         self.cerveau_pret = False
         aria_web.JOURNAL_ACTIF = self.config.get("web", {}).get("journal", True)   # web.jsonl
         self.journal = charger_journal()
@@ -297,6 +301,14 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            # avant « fais le ménage » (disques) : le ménage de SA mémoire, et ta fiche
+            (["menage de ta memoire", "menage dans ta memoire", "menage de tes souvenirs", "menage dans tes souvenirs",
+              "range ta memoire", "range tes souvenirs", "ranger ta memoire", "nettoie ta memoire",
+              "nettoie tes souvenirs", "dans tes souvenirs remplace", "dans ta memoire remplace",
+              "partout dans tes souvenirs", "partout dans ta memoire", "dans tous tes souvenirs"],
+             self.cmd_menage_memoire),
+            (["ma fiche", "ta fiche sur moi", "a ma fiche", "de ma fiche", "sur ma fiche", "dans ma fiche"],
+             self.cmd_fiche),
             # sa curiosité : ce qu'elle a appris toute seule sur le web
             (["tes decouvertes", "qu as tu decouvert", "qu est ce que tu as decouvert", "tu as decouvert quoi",
               "qu as tu appris", "qu est ce que tu as appris", "tu as appris quoi", "ta curiosite", "curiosite",
@@ -539,9 +551,11 @@ class Aria:
 
     def systeme_fixe(self) -> str:
         """Le prompt système, identique d'un message à l'autre (voir Cerveau.prompt_systeme)."""
-        return self.cerveau.prompt_systeme(self.config, self.memoire.get("utilisateur") or "opérateur",
+        utilisateur = self.memoire.get("utilisateur") or "opérateur"
+        return self.cerveau.prompt_systeme(self.config, utilisateur,
                                            journal_vide=not self.journal,
-                                           premiere_activation=self.memoire.get("premiere_activation"))
+                                           premiere_activation=self.memoire.get("premiere_activation"),
+                                           fiche=aria_fiche.texte_prompt(utilisateur))
 
     def prechauffer(self) -> None:
         """En arrière-plan : Ollama lit d'avance le prompt et la conversation (~15 s sur le processeur),
@@ -651,7 +665,7 @@ class Aria:
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
-                                    self.cmd_curiosite, self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
+                                    self.cmd_curiosite, self.cmd_menage_memoire, self.cmd_fiche, self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -697,6 +711,10 @@ class Aria:
         # 0. L'agenda en écriture (« note un rdv… rappelle-moi 1 h avant ») passe AVANT les rappels
         if self.est_rdv(sans_nom):
             self.cmd_rdv(sans_nom)
+            return
+        # « remplace Néon Rift par Mana World dans tes souvenirs »
+        if re.match(r"(remplace|corrige)\b.+\bpar\b.+\b(dans|de) (tous )?(tes souvenirs|ta memoire|ton journal)$", sans_nom):
+            self.cmd_menage_memoire(sans_nom)
             return
         # 0. Un rappel ou un minuteur (« rappelle-moi dans 10 minutes de… »)
         if self.rappel(sans_nom, original or phrase):
@@ -820,6 +838,19 @@ class Aria:
             for d in self.curiosite.trouvailles():            # une ligne discrète (sans voix)
                 self.voix.parler(f"🔭 Curiosité : j'ai lu quelque chose sur « {d['question']} ». "
                                  "Je t'en parlerai, ou demande-moi « tes découvertes ».", style="dim", brut=True)
+        # ménage de la mémoire : une fois par semaine, quand tu es loin, elle prépare des propositions
+        if (self.cerveau_pret and not self.menage["en_cours"] and not self.curiosite.en_cours
+                and len(self.journal) >= 8 and time.time() - self.derniere_activite > 15 * 60):
+            dernier = self.memoire.get("dernier_menage", "")
+            if not dernier or (datetime.now() - datetime.fromisoformat(dernier)).days >= 7:
+                self.lancer_menage()
+        if self.menage["a_annoncer"]:
+            self.menage["a_annoncer"] = False
+            n = len(self.menage["suggestions"] or [])
+            if n:
+                self.voix.parler(f"🧹 J'ai relu mon journal : {n} proposition(s) pour ranger ma mémoire. "
+                                 "Dis « fais le ménage de ta mémoire », ou 📓 Souvenirs › 🧹 Ménage.",
+                                 style="dim", brut=True)
         for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
             if niveau == "info":
                 self.voix.parler(message, style=COULEUR_OK)
@@ -901,6 +932,10 @@ class Aria:
         t.add_row("compare <A> et <B>", "Deux recherches, les pages lues, un tableau et un verdict (~ 2 min)")
         t.add_row("tes découvertes", "Ce qu'elle a appris toute seule sur le web quand tu ne lui parlais pas "
                   "(« intéresse-toi à … », « va explorer », « curiosité off »)")
+        t.add_row("ma fiche", "Ce qu'elle sait de sûr sur toi, toujours lu (« ajoute à ma fiche : … », "
+                  "« retire le 2 de ma fiche »)")
+        t.add_row("fais le ménage de ta mémoire", "Elle propose d'oublier les souvenirs vides et les doublons, de "
+                  "corriger les anciens noms… (« remplace X par Y dans tes souvenirs »)")
         t.add_row("surveille le prix de <lien> (sous 300 €)", "Relue une fois par jour, alerte si le prix baisse "
                   "(aussi « préviens-moi si cette page change <lien> », « mes surveillances »)")
         t.add_row("interdis le site <adresse>", "ARIA ne lit ni n'ouvre plus ce site (« autorise le site … », "
@@ -2621,6 +2656,169 @@ class Aria:
             donnees["decouvertes"][-1]["partagee"] = True
             aria_curiosite.sauver(donnees)
         self.voix.parler(dernier["decouverte"], brut=True)
+
+    # ---------------- sa mémoire : ménage et fiche ----------------
+
+    def lancer_menage(self, avec_modele: bool = True, annoncer: bool = True) -> bool:
+        """Prépare en arrière-plan les propositions de ménage (rien n'est modifié)."""
+        if self.menage["en_cours"]:
+            return False
+        self.menage.update(en_cours=True, etape="je relis mon journal…", suggestions=None)
+        utilisateur = self.memoire.get("utilisateur") or ""
+
+        def fil():
+            try:
+                sugg = aria_menage_memoire.analyser(
+                    self.cerveau if (avec_modele and self.cerveau_pret) else None, list(self.journal), utilisateur,
+                    avec_modele=avec_modele and self.cerveau_pret,
+                    progression=lambda e: self.menage.__setitem__("etape", e))
+                self.menage["suggestions"] = sugg
+                self.memoire["dernier_menage"] = datetime.now().isoformat(timespec="minutes")
+                sauver_memoire(self.memoire)
+                self.menage["a_annoncer"] = annoncer
+            except Exception as e:                 # le ménage ne doit jamais gêner ARIA
+                self.menage["suggestions"] = []
+                self.menage["etape"] = f"erreur : {e}"
+            finally:
+                self.menage["en_cours"] = False
+                if avec_modele and self.cerveau_pret:
+                    self.prechauffer()             # le modèle a servi à autre chose
+        threading.Thread(target=fil, daemon=True).start()
+        return True
+
+    def appliquer_menage(self, choisies: list[dict]) -> dict:
+        """Applique les propositions choisies au journal en direct, enregistre, met à jour la recherche par
+        le sens et le prompt (la fiche a pu changer)."""
+        bilan = aria_menage_memoire.appliquer(self.journal, choisies)
+        sauver_journal(self.journal)
+        journal, a_indexer = self.journal, list(bilan["a_indexer"])
+
+        def fil():
+            try:
+                for e in a_indexer:
+                    self.memoire_longue.ajouter(e, journal)
+                self.memoire_longue._sauver_cache(journal)
+            except Exception:
+                pass
+        threading.Thread(target=fil, daemon=True).start()
+        if self.menage["suggestions"]:
+            faites = {id(s["entree"]) for s in choisies}
+            self.menage["suggestions"] = [s for s in self.menage["suggestions"] if id(s["entree"]) not in faites
+                                          and any(e is s["entree"] for e in self.journal)]
+        self.prechauffer()
+        return bilan
+
+    @staticmethod
+    def phrase_bilan_menage(b: dict) -> str:
+        morceaux = []
+        if b["supprimes"]:
+            morceaux.append(f"{b['supprimes']} souvenir(s) oublié(s)")
+        if b["corriges"]:
+            morceaux.append(f"{b['corriges']} corrigé(s)")
+        if b["fiche"]:
+            morceaux.append(f"{b['fiche']} fait(s) ajouté(s) à ta fiche")
+        return ("Ménage fait : " + ", ".join(morceaux) + ".") if morceaux else "Rien n'a changé."
+
+    def cmd_menage_memoire(self, phrase: str) -> None:
+        """« fais le ménage de ta mémoire », « remplace Néon Rift par Mana World dans tes souvenirs » :
+        elle propose, tu dis oui (ou tu choisis dans 📓 Souvenirs › 🧹 Ménage)."""
+        original = self.phrase_brute or phrase
+        m = re.search(r"(?:remplace|corrige)[rz]?\s+[«\"“]?(.+?)[»\"”]?\s+par\s+[«\"“]?(.+?)[»\"”]?"
+                      r"(?:\s+(?:partout\s+)?(?:dans|de)\s+(?:tous\s+)?(?:tes|ta|ton)\s+(?:souvenirs|m[ée]moire|journal))?"
+                      r"\s*[.!?]*$",
+                      original, re.IGNORECASE)
+        if m:
+            ancien, nouveau = m.group(1).strip(), m.group(2).strip()
+            sugg = aria_menage_memoire.remplacements(self.journal, ancien, nouveau)
+            if not sugg:
+                self.voix.parler(f"Je n'ai aucun souvenir qui parle de « {ancien} ».", brut=True)
+                return
+            for s in sugg:
+                console.print(Text(f"  • {s['nouveau']}", style="cyan"))
+            self.voix.parler(f"Je remplace « {ancien} » par « {nouveau} » dans {len(sugg)} souvenir(s) ?", brut=True)
+            if self.confirmer():
+                self.voix.parler(self.phrase_bilan_menage(self.appliquer_menage(sugg)))
+            else:
+                self.voix.parler("D'accord, je ne touche à rien.")
+            return
+        if self.menage["en_cours"]:
+            self.voix.parler(f"Je suis déjà en train de relire mon journal ({self.menage['etape']}).", brut=True)
+            return
+        sugg = self.menage["suggestions"]
+        if sugg is None:
+            self.voix.parler("Je relis mon journal. Avec mon module de réflexion, ça prend une à trois minutes…"
+                             if self.cerveau_pret else "Je relis mon journal…")
+            self.lancer_menage(annoncer=False)
+            while self.menage["en_cours"]:
+                time.sleep(0.5)
+            sugg = self.menage["suggestions"] or []
+        if not sugg:
+            self.voix.parler("Mon journal est bien rangé : je n'ai rien à te proposer.")
+            return
+        t = Table(title="🧹 Ménage de ma mémoire", border_style="cyan", show_lines=True)
+        t.add_column("N°", style="bold yellow")
+        t.add_column("Souvenir")
+        t.add_column("Proposition")
+        for i, s in enumerate(sugg, 1):
+            prop = Text(aria_menage_memoire.description(s) + "\n")
+            prop.append(s["raison"] + (" · proposé par le modèle, à vérifier" if s.get("par_modele") else ""),
+                        style="dim")
+            t.add_row(str(i), s["entree"]["resume"], prop)
+        console.print(t)
+        surs = [s for s in sugg if not s.get("par_modele")]
+        if not surs:
+            self.voix.parler("Ce sont des propositions du modèle, à vérifier une par une : ouvre 📓 Souvenirs › "
+                             "🧹 Ménage pour choisir.", brut=True)
+            return
+        reste = len(sugg) - len(surs)
+        self.voix.parler(f"J'applique les {len(surs)} proposition(s) sûre(s) ?"
+                         + (f" Les {reste} du modèle, à vérifier, sont dans 📓 Souvenirs › 🧹 Ménage." if reste else ""),
+                         brut=True)
+        if self.confirmer():
+            self.voix.parler(self.phrase_bilan_menage(self.appliquer_menage(surs)))
+        else:
+            self.voix.parler("D'accord, je ne touche à rien. Tu peux choisir dans 📓 Souvenirs › 🧹 Ménage.")
+
+    def cmd_fiche(self, phrase: str) -> None:
+        """« ma fiche », « ajoute à ma fiche : … », « retire le 2 de ma fiche » : ce qu'elle sait de sûr sur toi."""
+        original = self.phrase_brute or phrase
+        m = re.search(r"(?:ajoute|note|mets|écris|ecris)\s+(?:à|a|sur|dans)\s+ma\s+fiche\s*:?\s*(?:que\s+)?(.+)",
+                      original, re.IGNORECASE)
+        if m:
+            fait = m.group(1).strip().rstrip(".")
+            fait = fait[:1].upper() + fait[1:]
+            if aria_fiche.ajouter(fait):
+                self.prechauffer()
+                self.voix.parler(f"C'est sur ta fiche : « {fait} ». Je ne l'oublierai pas.", brut=True)
+            else:
+                self.voix.parler("C'est déjà sur ta fiche (ou elle est pleine).")
+            return
+        lignes = aria_fiche.charger()
+        if contient(phrase, ["retire", "enleve", "supprime", "efface", "oublie"]):
+            n = self.numero_dans(phrase)
+            if not n or not 1 <= n <= len(lignes):
+                self.voix.parler("Dis-moi le numéro de la ligne, par exemple « retire le 2 de ma fiche ».")
+                return
+            self.voix.parler(f"Je retire « {lignes[n - 1]} » de ta fiche ?", brut=True)
+            if self.confirmer():
+                aria_fiche.retirer(n - 1)
+                self.prechauffer()
+                self.voix.parler("C'est retiré.")
+            else:
+                self.voix.parler("D'accord, je la garde.")
+            return
+        if not lignes:
+            self.voix.parler("Ta fiche est vide. Dis par exemple « ajoute à ma fiche : mon jeu s'appelle Mana World », "
+                             "ou remplis-la dans PARAMÈTRES › 🪪 Ma fiche.", brut=True)
+            return
+        t = Table(title="🪪 Ce que je sais de sûr sur toi", border_style="cyan", show_header=False)
+        t.add_column(style="bold yellow")
+        t.add_column()
+        for i, l in enumerate(lignes, 1):
+            t.add_row(str(i), l)
+        console.print(t)
+        self.voix.parler(f"Ta fiche a {len(lignes)} ligne(s). « retire le N de ma fiche » pour en enlever une.",
+                         brut=True)
 
     def cmd_journal_web(self, phrase: str) -> None:
         """« qu'as-tu consulté aujourd'hui ? », « historique web d'hier / de la semaine », « efface le journal
