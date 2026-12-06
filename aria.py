@@ -50,6 +50,8 @@ from aria_voix import (VOCABULAIRE_DE_BASE, corriger_vocabulaire,
                        prononciation_utilisateur)
 import aria_agenda
 import aria_etat
+import aria_menage
+import aria_sauvegarde
 import aria_mail
 import aria_meteo
 import aria_rappels
@@ -261,6 +263,7 @@ class Aria:
         self.veille_mail = aria_mail.VeilleMail(self.config.get("mail", {}))
         self.veille_mail.suivis = list(self.memoire.get("mails_suivis", []))
         self.surveillance.sources.append(self.veille_mail.points)
+        self.surveillance.sources.append(self.point_sauvegarde)
         self.derniers_mails: list[dict] = []
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
@@ -283,6 +286,13 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            (["sauvegarde", "sauvegarder", "sauvegardes", "backup", "copie de securite"], self.cmd_sauvegarde),
+            (["nettoie le", "nettoie la", "nettoie tout", "vide la corbeille", "vider la corbeille",
+              "vide le cache", "vide les caches", "nettoyer le", "nettoyer tout"], self.cmd_nettoyer),
+            (["fais le menage", "faire le menage", "menage des disques", "menage du disque", "menage sur",
+              "le menage", "liberer de la place", "libere de la place", "faire de la place", "fais de la place",
+              "disque est plein", "disque plein", "plus de place", "manque de place", "nettoie le disque",
+              "nettoie mes disques", "nettoyer le disque", "nettoyer mes disques"], self.cmd_menage),
             (["mon vpn", "le vpn", "vpn", "mon adresse ip", "mon ip", "adresse ip", "ip publique",
               "ou suis je localise", "suis je protege", "ma localisation", "je suis localise"], self.cmd_vpn),
             (["appareils connectes", "mes appareils", "objets connectes", "batterie du casque",
@@ -348,6 +358,10 @@ class Aria:
             (["configure mes mails", "configurer mes mails", "configure les mails", "configure mes e mails",
               "configure ma boite mail", "ajoute un compte mail", "ajouter un compte mail",
               "ajoute une boite mail", "ajouter une boite mail", "retire un compte mail"], self.cmd_config_mail),
+            (["est une arnaque", "c est une arnaque", "est ce une arnaque", "c est un arnaque",
+              "mail est une arnaque", "mail est il une arnaque", "mail est fiable", "mail est il fiable",
+              "mail est louche", "mail louche", "mail suspect", "mail frauduleux", "hameconnage",
+              "phishing", "arnaque ce mail", "une arnaque le"], self.cmd_arnaque),
             (["resume le mail", "resume le message", "resume moi le mail", "resume ce mail", "resume mon mail",
               "resume le dernier mail", "resume le courriel", "resume moi le dernier mail"], self.cmd_resumer_mail),
             (["lis le mail", "lis le message", "lis moi le mail", "lis moi le message", "lis le courriel",
@@ -548,12 +562,12 @@ class Aria:
                     or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
                                     self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
                                     self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
-                                    self.cmd_mails_suivis, self.cmd_agenda,
+                                    self.cmd_arnaque, self.cmd_mails_suivis, self.cmd_agenda,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
                     or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
-                if fonction in (self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail):
+                if fonction in (self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail, self.cmd_arnaque):
                     self.sujet_courant = "mails"
                 fonction(sans_nom)
                 return
@@ -1114,6 +1128,11 @@ class Aria:
         texte += f" ({detail})." if detail else "."
         if mails:
             texte += f" Le plus récent vient de {mails[0]['de']} : « {mails[0]['sujet']} »."
+        suspects = [m for m in mails if aria_mail.est_suspect(m)]
+        if suspects:
+            texte += (f" Attention : {len(suspects)} mail{'s' if len(suspects) > 1 else ''} "
+                      f"{'semblent' if len(suspects) > 1 else 'semble'} être une arnaque, marqué"
+                      f"{'s' if len(suspects) > 1 else ''} ⚠. N'ouvre pas leurs liens.")
         if len(mails) == 1:
             texte += " Dis « lis-le » ou « résume-le »."
         else:
@@ -1138,7 +1157,8 @@ class Aria:
         t.add_column("Sujet", max_width=48, no_wrap=True)
         t.add_column("Reçu", style="dim")
         for i, m in enumerate(mails[debut:debut + self.PAGE_MAILS], debut + 1):
-            t.add_row(str(i), m["compte"], Text(m["de"]), Text(m["sujet"]), self.quand_mail(m["date"]))
+            sujet = Text("⚠ " + m["sujet"], style="bold red") if aria_mail.est_suspect(m) else Text(m["sujet"])
+            t.add_row(str(i), m["compte"], Text(m["de"]), sujet, self.quand_mail(m["date"]))
         console.print(t)
         return True
 
@@ -1229,10 +1249,38 @@ class Aria:
         console.print(Panel(Text.assemble(entete, "\n\n", corps or "(mail vide)"),
                             title="[bold]✉ MAIL[/]", border_style="cyan"))
 
+    def avertir_arnaque(self, mail: dict) -> str:
+        """Une mise en garde à dire avant le mail s'il a l'air d'une arnaque (sinon "")."""
+        raisons = mail.get("soupcons") or []
+        if not aria_mail.est_suspect(mail):
+            return ""
+        console.print(Panel("\n".join(f"• {r}" for r in raisons), title="⚠ Mail suspect",
+                            border_style="red"))
+        return ("Attention, ce mail ressemble à une arnaque : " + "; ".join(raisons[:2]) +
+                ". Ne clique sur aucun lien et ne donne aucune information. ")
+
+    def cmd_arnaque(self, phrase: str) -> None:
+        """« est-ce que ce mail est une arnaque ? » : explique ce qu'on a vu."""
+        mail = self.choisir_mail(phrase)
+        if not mail:
+            return
+        raisons = mail.get("soupcons") or []
+        if aria_mail.est_suspect(mail):
+            self.avertir_arnaque(mail)
+            self.voix.parler("Je m'en méfierais : " + "; ".join(raisons) + ". Supprime-le ou signale-le "
+                             "comme hameçonnage dans ta messagerie, sans cliquer sur ses liens.", brut=True)
+        elif raisons:
+            self.voix.parler("Rien de franchement louche, juste un détail : " + raisons[0] + ". En cas de "
+                             "doute, va directement sur le site officiel plutôt que par le lien du mail.", brut=True)
+        else:
+            self.voix.parler(f"Ce mail de {mail['de']} a l'air normal : l'adresse et les liens collent avec "
+                             "l'expéditeur. Ce n'est qu'un indice, garde ton bon sens.", brut=True)
+
     def cmd_lire_mail(self, phrase: str) -> None:
         mail = self.choisir_mail(phrase)
         if not mail:
             return
+        attention = self.avertir_arnaque(mail)
         self.afficher_mail(mail)
         texte = re.sub(r"\s+", " ", mail["texte"]).strip()
         a_lire = texte[:700]
@@ -1241,7 +1289,7 @@ class Aria:
             a_lire = a_lire[:fin + 1] if fin > 200 else a_lire + "…"
         intro = f"Mail de {mail['de']}, reçu {self.quand_mail(mail['date'])} : « {mail['sujet']} »."
         suite = " La suite est à l'écran. Dis « résume-le » pour un résumé." if len(texte) > len(a_lire) else ""
-        self.voix.parler(f"{intro} {a_lire}{suite}", brut=True)
+        self.voix.parler(f"{attention}{intro} {a_lire}{suite}", brut=True)
 
     def cmd_resumer_mail(self, phrase: str) -> None:
         if not self.cerveau_pret:
@@ -1268,7 +1316,8 @@ class Aria:
             return
         resume = rep.get("message", {}).get("content", "").strip()
         console.print(Text(f"✉ {mail['de']} — {mail['sujet']}", style="dim"))
-        self.voix.parler(f"Résumé : {resume}" if resume else "Je n'ai rien pu en tirer.", brut=True)
+        attention = self.avertir_arnaque(mail)
+        self.voix.parler(attention + (f"Résumé : {resume}" if resume else "Je n'ai rien pu en tirer."), brut=True)
 
     # ---------------- météo ----------------
 
@@ -1341,6 +1390,119 @@ class Aria:
                       f"{j['pluie']} %" if j["pluie"] is not None else "")
         console.print(t)
         self.voix.parler(aria_meteo.bulletin(d, ville["nom"], jour))
+
+    def point_sauvegarde(self, _c: dict) -> list[dict]:
+        """Bilan : prévient si la dernière sauvegarde date de plus de 10 jours (ou n'existe pas)."""
+        jours = aria_sauvegarde.jours_depuis_derniere()
+        if jours is None:
+            return [{"cle": "sauvegarde", "niveau": "attention", "titre": "Aucune sauvegarde",
+                     "conseil": "dis « sauvegarde » (mémoire d'ARIA + jeu vers ~/Sauvegardes)."}]
+        if jours > 10:
+            return [{"cle": "sauvegarde", "niveau": "attention",
+                     "titre": f"Dernière sauvegarde il y a {jours:.0f} jours",
+                     "conseil": "dis « sauvegarde » (branche la clé Ventoy pour inclure le jeu)."}]
+        return []
+
+    # ---------------- ménage des disques ----------------
+
+    def cmd_menage(self, phrase: str) -> None:
+        """« fais le ménage » : mesure ce qui prend de la place et propose (ne supprime rien ici)."""
+        with console.status("[cyan]⟳ Je mesure ce qui prend de la place… (une minute)[/]", spinner="dots"):
+            pistes = aria_menage.analyser()
+        self.pistes_menage = pistes
+        if not pistes:
+            self.voix.parler("Rien de gros à nettoyer : tes disques sont propres.", style=COULEUR_OK)
+            return
+        t = Table(border_style="cyan", title="🧹 Ménage des disques",
+                  caption="★ = je peux le vider moi-même (« nettoie le 1 », « nettoie tout ») · le reste : à toi de voir")
+        t.add_column("n°", justify="right")
+        t.add_column("", width=1)
+        t.add_column("Quoi", style="bold")
+        t.add_column("Taille", justify="right")
+        t.add_column("Détail / commande", max_width=70)
+        for i, p in enumerate(pistes, 1):
+            detail = p.explication + (f"\n[yellow]→ {p.commande}[/]" if p.commande else "")
+            t.add_row(str(i), "★" if p.auto else "", p.nom,
+                      aria_menage.lisible(p.taille) if p.taille else "?", Text.from_markup(detail))
+        console.print(t)
+        autos = [(i, p) for i, p in enumerate(pistes, 1) if p.auto]
+        texte = f"J'ai trouvé {len(pistes)} piste{'s' if len(pistes) > 1 else ''}."
+        if autos:
+            total = sum(p.taille for _, p in autos)
+            texte += (" Je peux libérer moi-même " + aria_menage.lisible(total) + " : "
+                      + ", ".join(f"{p.nom.lower()} ({aria_menage.lisible(p.taille)}, n° {i})" for i, p in autos)
+                      + ". Dis « nettoie tout » ou « nettoie le 1 ».")
+        if len(autos) < len(pistes):
+            texte += " Le reste, c'est à toi de décider : la commande est dans le tableau."
+        self.voix.parler(texte, brut=True)
+
+    def cmd_nettoyer(self, phrase: str) -> None:
+        """« nettoie le 2 », « nettoie tout », « vide la corbeille » : toujours avec confirmation."""
+        pistes = getattr(self, "pistes_menage", None)
+        if pistes is None:
+            with console.status("[cyan]⟳ Je mesure d'abord…[/]", spinner="dots"):
+                pistes = self.pistes_menage = aria_menage.analyser()
+        if contient(phrase, ["corbeille"]):
+            choisies = [p for p in pistes if p.cle == "corbeille"]
+        elif contient(phrase, ["cache"]):
+            choisies = [p for p in pistes if p.cle in ("pip", "miniatures")]
+        elif contient(phrase, ["tout"]):
+            choisies = [p for p in pistes if p.auto]
+        else:
+            n = self.numero_dans(phrase)
+            if not n or not 1 <= n <= len(pistes):
+                self.voix.parler("Lequel ? Dis « fais le ménage » pour voir la liste numérotée.")
+                return
+            choisies = [pistes[n - 1]]
+        if not choisies:
+            self.voix.parler("Il n'y a rien de ce genre à vider pour l'instant.")
+            return
+        refus = [p for p in choisies if not p.auto]
+        if refus:
+            p = refus[0]
+            self.voix.parler(f"Ça, je ne le fais pas moi-même : c'est à toi de décider. Pour « {p.nom} » : "
+                             f"{p.commande or p.explication}.", brut=True)
+            return
+        total = sum(p.taille for p in choisies)
+        self.voix.parler("Je vais vider " + " et ".join(p.nom.lower() for p in choisies)
+                         + f", soit {aria_menage.lisible(total)}. C'est définitif.", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord, je ne touche à rien.")
+            return
+        libere, erreurs = 0, []
+        with console.status("[cyan]🧹 Je nettoie…[/]", spinner="dots"):
+            for p in choisies:
+                octets, erreur = aria_menage.nettoyer(p)
+                libere += octets
+                if erreur:
+                    erreurs.append(f"{p.nom} : {erreur}")
+        self.pistes_menage = [p for p in pistes if p not in choisies]
+        texte = f"C'est fait : {aria_menage.lisible(libere)} libérés."
+        if erreurs:
+            texte += " Petit souci : " + "; ".join(erreurs)[:200]
+        self.voix.parler(texte, style=COULEUR_OK, brut=True)
+
+    def cmd_sauvegarde(self, phrase: str) -> None:
+        """« sauvegarde » : lance une sauvegarde ; « dernière sauvegarde » / « état de la sauvegarde » : où on en est."""
+        if contient(phrase, ["derniere sauvegarde", "etat de la sauvegarde", "quand", "ou en est",
+                             "la sauvegarde est", "date de la sauvegarde"]):
+            etat = aria_sauvegarde.lire_etat()
+            if not etat:
+                self.voix.parler("Je n'ai encore fait aucune sauvegarde. Dis « sauvegarde » pour en lancer une.")
+                return
+            jours = aria_sauvegarde.jours_depuis_derniere() or 0
+            quand = "aujourd'hui" if jours < 1 else "hier" if jours < 2 else f"il y a {jours:.0f} jours"
+            absents = f" Absent ce jour-là : {', '.join(etat['absents'])}." if etat.get("absents") else ""
+            auto = " Elle se refait toute seule chaque semaine." if aria_sauvegarde.automatique_active() else ""
+            self.voix.parler(f"Dernière sauvegarde {quand}, {etat['taille'] / 2**30:.1f} Go dans "
+                             f"{etat['destination']}.{absents}{auto}", brut=True)
+            return
+        subprocess.Popen([sys.executable, str(aria_sauvegarde.DOSSIER / "aria_sauvegarde.py")],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        cle = "" if aria_sauvegarde.SOURCES[2]["source"].is_dir() else (
+            " La clé Ventoy n'est pas branchée : je ne sauvegarde que ma mémoire cette fois.")
+        self.voix.parler("Je lance la sauvegarde de ma mémoire et du jeu vers ton dossier Sauvegardes. "
+                         "Ça se fait en arrière-plan, tu peux continuer." + cle, brut=True)
 
     def cmd_vpn(self, _phrase: str) -> None:
         """« mon vpn », « mon adresse ip », « où suis-je localisé ? »"""

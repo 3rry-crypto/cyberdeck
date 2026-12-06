@@ -250,6 +250,37 @@ ARIA vérifie tes boîtes toutes les 5 minutes et annonce les nouveaux mails ; l
 affiche le nombre de non-lus. Section `mail` dans `config.json` : `verifier_minutes`,
 `annoncer` (false pour ne plus les annoncer), `actif`.
 
+### Mails d'arnaque
+
+Chaque mail relevé est examiné (`aria_mail.soupcons`) : nom d'une marque (PayPal, Ameli, impôts, Colissimo, banques…)
+envoyé depuis un domaine qui n'est pas le sien, adresse qui imite une marque, réponse détournée vers un autre domaine,
+sujet pressant (« compte suspendu », « colis en attente »…), liens qui mènent ailleurs ou vers une adresse IP,
+pièce jointe exécutable. Un mail suspect est marqué ⚠ (en rouge, avec les raisons en info-bulle dans la fenêtre Qt),
+annoncé avec une mise en garde, et ARIA prévient avant de le lire ou le résumer.
+« Est-ce que le 3 est une arnaque ? » donne les raisons. Ce n'est qu'un indice : rien n'est supprimé ni déplacé.
+
+## Sauvegarde
+
+`aria_sauvegarde.py` copie avec rsync (sans jamais rien effacer dans la copie), dans `~/Sauvegardes` :
+la mémoire d'ARIA (sans les mots de passe), le visage, et le dossier `Moteur de jeu` de la clé (sans `build/`, `_deps/`).
+
+```bash
+python3 aria_sauvegarde.py              # une sauvegarde maintenant
+python3 aria_sauvegarde.py --installer  # chaque semaine (minuteur systemd utilisateur)
+python3 aria_sauvegarde.py --etat       # date et taille de la dernière
+python3 aria_sauvegarde.py --retirer    # arrête la sauvegarde automatique
+```
+
+À ARIA : « fais une sauvegarde », « dernière sauvegarde ». Le bilan prévient si la dernière a plus de 10 jours.
+
+## Ménage des disques
+
+« Fais le ménage » (ou « mon disque est plein ») : ARIA mesure (`aria_menage.py`) et affiche un tableau numéroté.
+Elle ne vide **elle-même** que ce qui se régénère : la corbeille (toutes les partitions), le cache de pip,
+les miniatures — et seulement après ton « oui » (« nettoie le 1 », « nettoie tout », « vide la corbeille »).
+Pour le reste (paquets apt, journaux, Flatpak, modèles Ollama non utilisés, builds du jeu, gros téléchargements,
+partitions pleines), elle donne la commande ou le dossier : c'est toi qui décides.
+
 ## La météo
 
 `ma ville est Lyon` (ou `j'habite à Lyon`) une seule fois, puis : `météo`, `météo demain`,
@@ -349,6 +380,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.24** : sauvegarde automatique (mémoire d'ARIA, visage, moteur de jeu) avec minuteur hebdomadaire ; repérage des mails d'arnaque (⚠, mise en garde, « est-ce une arnaque ? ») ; assistant de ménage des disques.
 - **v0.23** : état du deck en onglets (système, VPN, disques, Bluetooth) avec IP publique et localisation, Wi-Fi, débit, partitions, objets Bluetooth et leurs batteries, sortie son ; commandes « mon VPN » et « batterie de mon casque ».
 - **v0.22** : agenda iCloud en lecture seule (`aria_agenda.py`, `configurer_agenda.py`, « mon agenda », « demain », « prochain rendez-vous », annonce du jour) ; éditeur de personnalité dans l'interface Qt (F9), réglages dans `~/.config/cyberdeck/reglages_perso.json` ; créativité du modèle réglable.
 - **v0.21.1** : catégories surveillées par sujet : « préviens-moi des alertes de sécurité » (nouvel appareil, connexion, mot de passe…) et « préviens-moi des livraisons et des achats » (commande, colis, expédié, facture… ; les publicités sont écartées).

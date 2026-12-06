@@ -51,6 +51,7 @@ from rich.text import Text
 import aria
 import aria_core
 import aria_etat
+import aria_mail
 
 DOSSIER_VISAGE = Path.home() / ".local" / "share" / "cyberdeck" / "visage"
 TEXTE, CAPTEURS, SAUVER = "texte", "capteurs", "sauver"
@@ -687,15 +688,22 @@ class DialogueMails(QDialog):
         self.table.verticalHeader().hide()
         for i, m in enumerate(mails):
             vu = "✓" if (m["adresse_compte"], m["uid"]) in ouverts else ""
+            suspect = aria_mail.est_suspect(m)
+            if suspect:
+                vu = "⚠" + vu
             for j, v in enumerate((str(i + 1), vu, m["compte"], m["de"][:40], m["sujet"][:90], quand(m["date"]))):
-                self.table.setItem(i, j, QTableWidgetItem(v))
+                case = QTableWidgetItem(v)
+                if suspect:
+                    case.setForeground(QColor("#ff5577"))
+                    case.setToolTip("Mail suspect :\n• " + "\n• ".join(m.get("soupcons") or []))
+                self.table.setItem(i, j, case)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.resizeColumnsToContents()
         self.table.selectRow(min(position, len(mails) - 1))
         self.table.scrollToItem(self.table.item(min(position, len(mails) - 1), 0), QAbstractItemView.PositionAtTop)
         self.table.doubleClicked.connect(lambda _i: self.fermer("lire"))
         aide = QLabel("Entrée ou double-clic : lire  ·  R : résumer  ·  Échap : fermer   "
-                      "(✓ = déjà ouvert ici ; rien n'est marqué comme lu dans ta messagerie)")
+                      "(✓ = déjà ouvert ici, ⚠ = arnaque probable ; rien n'est marqué comme lu)")
         aide.setObjectName("aide")
         boite = QVBoxLayout(self)
         boite.addWidget(self.table)
@@ -705,7 +713,12 @@ class DialogueMails(QDialog):
         ligne = self.table.currentRow()
         if ligne < 0:
             return
-        self.table.setItem(ligne, 1, QTableWidgetItem("✓"))
+        ancien = self.table.item(ligne, 1)
+        marque = (ancien.text() if ancien else "").replace("✓", "") + "✓"
+        case = QTableWidgetItem(marque)
+        if "⚠" in marque:
+            case.setForeground(QColor("#ff5577"))
+        self.table.setItem(ligne, 1, case)
         self.choisi.emit((genre, ligne))
 
     def keyPressEvent(self, e) -> None:

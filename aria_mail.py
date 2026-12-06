@@ -173,9 +173,13 @@ def _resume_entete(compte: dict, uid: str, brut: bytes) -> dict:
         date = None
     if date and date.tzinfo:
         date = date.astimezone().replace(tzinfo=None)
-    return {"compte": compte["nom"], "adresse_compte": compte["adresse"], "uid": uid,
+    _, repondre = parseaddr(str(msg.get("Reply-To", "")))
+    mail = {"compte": compte["nom"], "adresse_compte": compte["adresse"], "uid": uid,
             "de": _entete(nom) or adresse or "inconnu", "adresse": adresse,
-            "sujet": _entete(msg.get("Subject", "")) or "(sans sujet)", "date": date}
+            "sujet": _entete(msg.get("Subject", "")) or "(sans sujet)", "date": date,
+            "repondre_a": repondre}
+    mail["soupcons"] = soupcons(mail)
+    return mail
 
 
 MOIS_IMAP = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -200,7 +204,7 @@ def non_lus(compte: dict, maxi: int = 60) -> tuple[int, int, list[dict]]:
         choisis = uids[-maxi:]
         if choisis:   # une seule requête pour tous les en-têtes (bien plus rapide)
             _, reponse = imap.uid("fetch", b",".join(choisis),
-                                  "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                                  "(UID BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO SUBJECT DATE)])")
             for partie in reponse:
                 if isinstance(partie, tuple):
                     trouve = re.search(rb"UID (\d+)", partie[0])
@@ -220,8 +224,13 @@ class _EnTexte(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.morceaux, self.cache = [], 0
+        self.liens: list[str] = []
 
     def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            lien = dict(attrs).get("href") or ""
+            if lien.startswith("http"):
+                self.liens.append(lien)
         if tag in ("style", "script", "head"):
             self.cache += 1
         elif tag in self.BLOCS:
@@ -238,12 +247,17 @@ class _EnTexte(HTMLParser):
             self.morceaux.append(data)
 
 
-def html_en_texte(source: str) -> str:
+def html_en_texte(source: str, liens: list | None = None) -> str:
+    """HTML -> texte. Si `liens` est une liste, on y ajoute les adresses des liens (href)."""
     p = _EnTexte()
     try:
         p.feed(source)
     except Exception:
+        if liens is not None:
+            liens.extend(re.findall(r'href=["\'](https?://[^"\']+)', source, re.I))
         return re.sub(r"<[^>]+>", " ", html.unescape(source))
+    if liens is not None:
+        liens.extend(p.liens)
     return "".join(p.morceaux)
 
 
@@ -276,16 +290,190 @@ def lire(compte: dict, uid: str) -> dict:
     msg = email.message_from_bytes(brut, policy=policy.default)
     resume = _resume_entete(compte, uid, brut)
     corps = msg.get_body(preferencelist=("plain", "html"))
-    texte = ""
+    texte, liens = "", []
     if corps is not None:
         try:
             texte = corps.get_content()
         except (LookupError, ValueError):
             texte = (corps.get_payload(decode=True) or b"").decode("utf-8", "replace")
         if corps.get_content_type() == "text/html":
-            texte = html_en_texte(texte)
+            texte = html_en_texte(texte, liens)
+        else:
+            liens = re.findall(r"https?://[^\s<>\"')\]]+", texte)
     pieces = [p.get_filename() for p in msg.iter_attachments() if p.get_filename()]
-    return dict(resume, texte=nettoyer(texte), pieces_jointes=pieces)
+    complet = dict(resume, texte=nettoyer(texte), pieces_jointes=pieces, liens=liens)
+    complet["soupcons"] = soupcons(complet, liens, pieces)
+    return complet
+
+
+# ---------------------------------------------------------------- les arnaques
+
+# Marques souvent imitées -> leurs vrais domaines (un sous-domaine compte aussi : mail.paypal.fr).
+MARQUES = {
+    "paypal": ("paypal.com", "paypal.fr", "paypal.de", "paypal-communication.com"),
+    "amazon": ("amazon.fr", "amazon.com", "amazon.de", "amazon.co.uk", "amazonses.com", "marketplace.amazon.fr"),
+    "apple": ("apple.com", "icloud.com", "me.com", "mac.com", "itunes.com"),
+    "icloud": ("apple.com", "icloud.com", "me.com"),
+    "google": ("google.com", "gmail.com", "youtube.com", "googlemail.com"),
+    "gmail": ("google.com", "gmail.com"),
+    "microsoft": ("microsoft.com", "outlook.com", "live.com", "hotmail.com", "office.com", "office365.com"),
+    "outlook": ("microsoft.com", "outlook.com", "live.com", "hotmail.com"),
+    "netflix": ("netflix.com",),
+    "spotify": ("spotify.com",),
+    "facebook": ("facebook.com", "facebookmail.com", "meta.com"),
+    "instagram": ("instagram.com", "facebookmail.com", "mail.instagram.com"),
+    "whatsapp": ("whatsapp.com",),
+    "anthropic": ("anthropic.com", "claude.ai", "claude.com"),
+    "ameli": ("ameli.fr", "assurance-maladie.fr"),
+    "assurance maladie": ("ameli.fr", "assurance-maladie.fr"),
+    "impots": ("impots.gouv.fr", "dgfip.finances.gouv.fr"),
+    "dgfip": ("impots.gouv.fr", "dgfip.finances.gouv.fr"),
+    "antai": ("antai.gouv.fr",),
+    "caf": ("caf.fr",),
+    "france travail": ("francetravail.fr", "pole-emploi.fr", "francetravail.org"),
+    "pole emploi": ("francetravail.fr", "pole-emploi.fr"),
+    "mon espace sante": ("monespacesante.fr", "ameli.fr"),
+    "la poste": ("laposte.fr", "laposte.net", "lapostemobile.fr"),
+    "colissimo": ("laposte.fr", "colissimo.fr", "colissimo.com"),
+    "chronopost": ("chronopost.fr", "chronopost.com"),
+    "mondial relay": ("mondialrelay.fr", "mondialrelay.com"),
+    "dhl": ("dhl.com", "dhl.fr", "dhl.de"),
+    "ups": ("ups.com",),
+    "fedex": ("fedex.com",),
+    "orange": ("orange.fr", "orange.com", "orange-business.com"),
+    "sfr": ("sfr.fr", "sfr.com"),
+    "free": ("free.fr", "free-mobile.fr", "freebox.fr"),
+    "bouygues": ("bouyguestelecom.fr", "bouygues-telecom.fr"),
+    "edf": ("edf.fr", "edf.com"),
+    "engie": ("engie.fr", "engie.com"),
+    "credit agricole": ("credit-agricole.fr", "ca-paris.fr", "credit-agricole.com"),
+    "societe generale": ("societegenerale.fr", "socgen.com"),
+    "bnp": ("bnpparibas.com", "bnpparibas.fr", "mabanque.bnpparibas"),
+    "lcl": ("lcl.fr", "lcl.com"),
+    "caisse d epargne": ("caisse-epargne.fr",),
+    "banque postale": ("labanquepostale.fr",),
+    "credit mutuel": ("creditmutuel.fr", "cic.fr"),
+    "boursorama": ("boursorama.com", "boursorama.fr"),
+    "revolut": ("revolut.com",),
+    "steam": ("steampowered.com", "steamcommunity.com", "valvesoftware.com"),
+    "linkedin": ("linkedin.com",),
+    "vinted": ("vinted.fr", "vinted.com"),
+    "leboncoin": ("leboncoin.fr",),
+}
+
+# Mots d'urgence et d'appât typiques d'un hameçonnage (normalisés, sans accents).
+APPATS = ("urgent", "action requise", "action immediate", "derniere relance", "dernier avis", "dernier rappel",
+          "compte suspendu", "compte bloque", "compte desactive", "compte sera supprime", "compte sera ferme",
+          "suspendu", "bloque", "verifiez votre compte", "verifier votre compte", "confirmez votre identite",
+          "mettre a jour vos informations", "mise a jour de vos informations", "informations de paiement",
+          "paiement refuse", "paiement echoue", "echec de paiement", "carte expiree", "moyen de paiement",
+          "remboursement", "vous avez droit", "vous etes eligible", "amende", "avis de contravention",
+          "infraction", "majoration", "colis en attente", "colis bloque", "frais de livraison", "frais de douane",
+          "livraison echouee", "reprogrammer la livraison", "vous avez gagne", "felicitations", "gagnant",
+          "cadeau", "recompense", "carte cadeau", "bitcoin", "crypto", "heritage", "votre abonnement a expire",
+          "abonnement expire", "renouveler", "sous 24h", "sous 24 heures", "sous 48h", "dans les 24 heures",
+          "immediatement", "account suspended", "verify your account", "payment failed", "unusual activity",
+          "update your information", "you have won", "claim your")
+
+# Pièces jointes qui ne doivent jamais arriver par mail.
+EXECUTABLES = (".exe", ".scr", ".bat", ".cmd", ".js", ".vbs", ".jar", ".msi", ".ps1", ".lnk", ".hta")
+EXTENSIONS_DANGEREUSES = (".exe", ".scr", ".bat", ".cmd", ".js", ".vbs", ".jar", ".msi", ".ps1", ".iso",
+                          ".img", ".lnk", ".hta", ".html", ".htm", ".zip", ".rar", ".7z", ".docm", ".xlsm")
+
+
+def domaine(adresse: str) -> str:
+    """« Jean <jean@Mail.Exemple.fr> » ou une URL -> « mail.exemple.fr »."""
+    a = (adresse or "").strip().lower()
+    if "://" in a:
+        a = a.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        a = a.rsplit("@", 1)[-1].split(":", 1)[0]
+    else:
+        a = a.rsplit("@", 1)[-1]
+    return a.strip(".>")
+
+
+def _du_domaine(dom: str, vrais) -> bool:
+    return any(dom == v or dom.endswith("." + v) for v in vrais)
+
+
+def _racine(dom: str) -> str:
+    """mail.news.exemple.co.uk -> exemple.co.uk (approximatif, suffisant ici)."""
+    morceaux = dom.split(".")
+    if len(morceaux) >= 3 and morceaux[-2] in ("co", "com", "gouv", "org", "net", "ac"):
+        return ".".join(morceaux[-3:])
+    return ".".join(morceaux[-2:])
+
+
+def _marque_citee(texte: str) -> str | None:
+    t = " " + normaliser(texte) + " "
+    for marque in sorted(MARQUES, key=len, reverse=True):
+        if f" {marque} " in t:
+            return marque
+    return None
+
+
+def soupcons(mail: dict, liens: list | None = None, pieces: list | None = None) -> list[str]:
+    """Les raisons de se méfier de ce mail (liste vide : rien de louche).
+    Deux raisons ou plus : il est marqué « suspect ». Ce n'est qu'un indice, jamais une certitude."""
+    raisons: list[str] = []
+    dom = domaine(mail.get("adresse", ""))
+    nom, sujet = mail.get("de", ""), mail.get("sujet", "")
+    if not dom:
+        return raisons
+    marque = _marque_citee(nom)
+    if marque and not _du_domaine(dom, MARQUES[marque]):
+        raisons.append(f"se présente comme « {marque} » mais écrit depuis {dom}")
+        marque_usurpee = True
+    else:
+        marque_usurpee = False
+    # Domaine qui ressemble à une marque sans l'être : paypal-securite.com, amaz0n.fr…
+    if not marque_usurpee:
+        nu = re.sub(r"[^a-z0-9]", "", dom.replace("0", "o").replace("1", "l"))
+        for m, vrais in MARQUES.items():
+            m_nu = m.replace(" ", "")
+            if len(m_nu) >= 5 and m_nu in nu and not _du_domaine(dom, vrais):
+                raisons.append(f"adresse qui imite {m} : {dom}")
+                marque_usurpee = True
+                break
+    if re.search(r"(secur|verif|update|login|signin|compte|account|support|service-client)[a-z0-9]*[-.]", dom) \
+            and not marque_usurpee and not any(_du_domaine(dom, v) for v in MARQUES.values()):
+        raisons.append(f"adresse d'expéditeur douteuse ({dom})")
+    # Adresse de réponse sur un autre domaine que l'expéditeur
+    repondre = domaine(mail.get("repondre_a", ""))
+    if repondre and _racine(repondre) != _racine(dom) and (marque or _marque_citee(sujet)):
+        raisons.append(f"la réponse partirait vers un autre domaine ({repondre})")
+    t = " " + normaliser(sujet) + " "
+    appats = [a for a in APPATS if f" {a} " in t]
+    if appats:
+        raisons.append("ton pressant ou appât (« " + appats[0] + " »)")
+    # Liens du corps : vers où ils mènent vraiment
+    if liens:
+        marque_mail = marque or _marque_citee(sujet)
+        etrangers = []
+        for l in liens:
+            d = domaine(l)
+            if not d:
+                continue
+            if re.fullmatch(r"[\d.]+", d):
+                etrangers.append(d + " (adresse IP)")
+            elif marque_mail and not _du_domaine(d, MARQUES[marque_mail]) and _racine(d) != _racine(dom):
+                etrangers.append(d)
+        if marque_mail and etrangers and len(etrangers) >= max(1, len(liens) // 2):
+            raisons.append("les liens mènent ailleurs que chez " + marque_mail + " : " + ", ".join(sorted(set(etrangers))[:3]))
+        elif any("(adresse IP)" in e for e in etrangers):
+            raisons.append("un lien pointe vers une adresse IP brute")
+    for p in pieces or []:
+        if p.lower().endswith(EXECUTABLES):
+            raisons.append(f"pièce jointe exécutable : {p}")
+        elif p.lower().endswith(EXTENSIONS_DANGEREUSES):
+            raisons.append(f"pièce jointe à risque : {p}")
+    return raisons
+
+
+def est_suspect(mail: dict) -> bool:
+    raisons = mail.get("soupcons") or []
+    fortes = ("se présente comme", "adresse qui imite", "pièce jointe exécutable")
+    return len(raisons) >= 2 or any(r.startswith(fortes) for r in raisons)
 
 
 def compte_par_adresse(adresse: str) -> dict | None:
@@ -411,7 +599,11 @@ class VeilleMail:
                                           f"lu{'s' if self.total > 1 else ''} cette semaine. "
                                           "Dis « mes mails » pour les voir.")
                 for m in nouveaux[:3]:
-                    self._annonces.append(f"Nouveau mail de {m['de']} : « {m['sujet']} ».")
+                    if est_suspect(m):
+                        self._annonces.append(f"Attention, nouveau mail suspect au nom de {m['de']} : "
+                                              f"{m['soupcons'][0]}. N'ouvre pas ses liens.")
+                    else:
+                        self._annonces.append(f"Nouveau mail de {m['de']} : « {m['sujet']} ».")
                 if len(nouveaux) > 3:
                     self._annonces.append(f"Et {len(nouveaux) - 3} autres nouveaux mails.")
         finally:
