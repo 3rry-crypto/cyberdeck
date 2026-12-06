@@ -428,6 +428,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.28** : ARIA comprend les coquilles dans les commandes (« corbeile 3 », « mes expediateurs »,
+  « meteo demian » ; `aria_coquilles.py`). La phrase n'est corrigée que si la version corrigée est une
+  commande, la correction est affichée (« ✎ compris : … »), et une commande qui modifie quelque chose
+  demande « Tu veux dire … ? ». Avec le paquet `wfrench`, un vrai mot français n'est jamais corrigé.
 - **v0.27.1** : phrases à plusieurs actions (« marque comme lus le 1 2, efface le 5 et marque comme lus
   les autres » : récapitulatif, un seul « oui », la corbeille d'abord) ; « le 3 » suit la dernière
   liste affichée (mails ou expéditeurs) ; numéro hors liste = question, jamais deviné ; refus du

@@ -4,7 +4,11 @@ Les idées notées, dans l'ordre où on les fera (à revoir ensemble).
 
 ---
 
-## 1. Comprendre les coquilles et les fautes d'orthographe
+## 1. Comprendre les coquilles et les fautes d'orthographe — ✅ FAIT (v0.28)
+
+Points 1, 2, 3 et 4 faits (`aria_coquilles.py`) ; le point 5 (proposer deux choix) est remplacé par
+« on ne choisit pas en cas d'égalité ». Pour encore plus de sûreté : `sudo apt install wfrench`
+(dictionnaire français : un vrai mot n'est alors jamais corrigé).
 
 **Le problème** : ARIA reconnaît les commandes par mots-clés exacts. « corbeile 3 », « marqe comme lu »
 ou « mes expediteur » partent au modèle, qui invente une réponse.

@@ -49,6 +49,8 @@ from aria_voix import (VOCABULAIRE_DE_BASE, corriger_vocabulaire,
                        DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
                        prononciation_utilisateur)
 import aria_agenda
+import aria_coquilles
+import aria_outils
 import aria_etat
 import aria_menage
 import aria_web
@@ -564,7 +566,75 @@ class Aria:
             self.repondre(phrase, self.derniere_entree)
             self.verifier_alertes(lire_capteurs())
 
-    def repondre(self, phrase: str, original: str = "") -> None:
+    # Après une correction de coquille, ces commandes (lecture, ou qui demandent déjà confirmation)
+    # partent directement ; les autres demandent d'abord « Tu veux dire … ? ».
+    SANS_RISQUE_APRES_CORRECTION = {
+        "cmd_menage", "cmd_vpn", "cmd_appareils", "cmd_ecouter", "cmd_taire", "cmd_reparler", "cmd_journal",
+        "cmd_derniere_fois", "cmd_aide", "cmd_visite", "cmd_agenda", "cmd_applications", "cmd_programmes",
+        "cmd_offres_emploi", "cmd_ranger", "cmd_desabonner", "cmd_expediteurs", "cmd_arnaque",
+        "cmd_resumer_mail", "cmd_lire_mail", "cmd_mails", "cmd_meteo", "cmd_sante_batterie", "cmd_bilan",
+        "cmd_etat", "cmd_batterie", "cmd_temperature", "cmd_ram", "cmd_disque", "cmd_reseau", "cmd_heure",
+        "cmd_date", "cmd_recherche_web", "cmd_briefing", "cmd_actualites", "cmd_wikipedia", "cmd_effacer",
+        "cmd_mon_nom"}
+
+    def vocabulaire_commandes(self) -> set[str]:
+        """Les mots que les commandes reconnaissent, pour rapprocher les coquilles."""
+        if not hasattr(self, "_mots_commandes"):
+            textes = [m for mots, _ in self.intentions for m in mots]
+            for valeur in vars(aria_outils).values():   # verbes et mots des actions sur le deck
+                if isinstance(valeur, (tuple, set, frozenset, list)):
+                    textes += [v for v in valeur if isinstance(v, str)]
+                elif isinstance(valeur, dict):
+                    textes += [k for k in valeur if isinstance(k, str)]
+            self._mots_commandes = aria_coquilles.mots_de(normaliser(t) for t in textes)
+        dynamiques = [normaliser(m) for m in self.vocabulaire(complet=True)]
+        dynamiques += [normaliser(g["de"]) for g in (getattr(self, "expediteurs", None) or [])]
+        return self._mots_commandes | aria_coquilles.mots_de(dynamiques)
+
+    def intention_de(self, sans_nom: str):
+        """La commande que vise la phrase (déjà normalisée), ou None."""
+        courte = len(sans_nom.split()) <= 5
+        for mots, fonction in self.intentions:
+            if not contient(sans_nom, mots):
+                continue
+            if (not self.cerveau_pret or courte
+                    or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
+                                    self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
+                                    self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
+                                    self.cmd_arnaque, self.cmd_expediteurs, self.cmd_desabonner, self.cmd_mails_suivis,
+                                    self.cmd_ranger,
+                                    self.cmd_offres_emploi, self.cmd_mode_charge,
+                                    self.cmd_recherche_web, self.cmd_agenda,
+                                    self.cmd_vocabulaire,
+                                    self.cmd_config_mail,
+                                    self.cmd_sante_batterie)
+                    or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
+                return fonction
+        return None
+
+    def corriger_coquilles(self, sans_nom: str) -> str | None:
+        """« corbeile 3 » -> « corbeille 3 », seulement si la phrase corrigée est une commande.
+        Renvoie la phrase à utiliser, "" si l'utilisateur a refusé la correction, None sinon."""
+        corrigee, changements = aria_coquilles.corriger(sans_nom, self.vocabulaire_commandes())
+        if not changements:
+            return None
+        fonction = self.intention_de(corrigee)
+        if not fonction and not self.outils.comprendre(corrigee) and not self.mail_par_numero_possible(corrigee):
+            return None
+        console.print(Text("✎ compris : " + ", ".join(f"« {a} » → « {b} »" for a, b in changements), style="dim"))
+        if fonction and fonction.__name__ not in self.SANS_RISQUE_APRES_CORRECTION:
+            self.voix.parler(f"Tu veux dire « {corrigee} » ?", brut=True)
+            if not self.confirmer():
+                self.voix.parler("D'accord, je ne fais rien. Reformule si besoin.")
+                return ""
+        return corrigee
+
+    def mail_par_numero_possible(self, phrase: str) -> bool:
+        mots = phrase.split()
+        return bool(self.derniers_mails and mots and len(mots) <= 5
+                    and mots[0] in ("lis", "lit", "lire", "resume", "resumer"))
+
+    def repondre(self, phrase: str, original: str = "", corrige: bool = False) -> None:
         # 1. Commandes et questions sur le système.
         #    Si le modèle est disponible, une commande n'est reconnue que dans une phrase
         #    courte, ou si la phrase COMMENCE par le mot-clé (« lance le moniteur stp »).
@@ -594,25 +664,19 @@ class Aria:
         if action:
             self.faire(action)
             return
-        courte = len(sans_nom.split()) <= 5
-        for mots, fonction in self.intentions:
-            if not contient(sans_nom, mots):
-                continue
-            if (not self.cerveau_pret or courte
-                    or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
-                                    self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
-                                    self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
-                                    self.cmd_arnaque, self.cmd_expediteurs, self.cmd_desabonner, self.cmd_mails_suivis,
-                                    self.cmd_ranger,
-                                    self.cmd_offres_emploi, self.cmd_mode_charge,
-                                    self.cmd_recherche_web, self.cmd_agenda,
-                                    self.cmd_vocabulaire,
-                                    self.cmd_config_mail,
-                                    self.cmd_sante_batterie)
-                    or any(sans_nom.startswith(m + " ") or sans_nom == m for m in mots)):
-                if fonction in (self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail, self.cmd_arnaque):
-                    self.sujet_courant = "mails"
-                fonction(sans_nom)
+        fonction = self.intention_de(sans_nom)
+        if fonction:
+            if fonction in (self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail, self.cmd_arnaque):
+                self.sujet_courant = "mails"
+            fonction(sans_nom)
+            return
+        # 1 bis. Une coquille ? (« corbeile 3 », « mes expediateurs ») : seulement si ça donne une commande.
+        if not corrige:
+            corrigee = self.corriger_coquilles(sans_nom)
+            if corrigee == "":
+                return
+            if corrigee:
+                self.repondre(corrigee, original, corrige=True)
                 return
         # 2. Base de connaissances (config.json). Si le modèle est disponible, seulement
         #    pour les phrases courtes : les longues phrases méritent une vraie réponse.
