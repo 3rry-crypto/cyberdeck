@@ -438,6 +438,80 @@ def passages_pertinents(texte: str, question: str, budget: int = 1800) -> str:
     return (tete + " […] " + " […] ".join(passages[i] for i in sorted(choisis)))[:budget]
 
 
+def echantillon(texte: str, budget: int = 5500) -> str:
+    """Un texte sans plan (sous-titres) : des passages pris régulièrement du début à la fin."""
+    if len(texte) <= budget:
+        return texte
+    blocs = morceaux(texte, 450)
+    garder = max(1, budget // 470)
+    pas = len(blocs) / garder
+    return " […] ".join(blocs[int(i * pas)] for i in range(garder))[:budget]
+
+
+# ---------------------------------------------------------------- vidéos YouTube (sous-titres)
+# yt-dlp (paquet Ubuntu) ne sert qu'à lire la fiche de la vidéo (titre, liste des sous-titres) ; rien
+# n'est téléchargé d'autre que le texte des sous-titres, qui passe par telecharger() (journal, sites
+# interdits) comme le reste.
+
+def est_youtube(url: str) -> bool:
+    return bool(re.match(r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch|shorts/|live/)|youtu\.be/)", url, re.I))
+
+
+def _choisir_piste(fiche: dict) -> tuple[str, str] | None:
+    """(url json3, description) : sous-titres écrits en français, puis en anglais, puis automatiques dans
+    la langue de la vidéo, puis automatiques en français ou en anglais."""
+    subs, auto = fiche.get("subtitles") or {}, fiche.get("automatic_captions") or {}
+    langue = (fiche.get("language") or "").split("-")[0]
+    choix = [(subs, k, "sous-titres") for pref in ("fr", "en") for k in subs if k.split("-")[0] == pref]
+    choix += [(auto, k, "transcription automatique") for k in (f"{langue}-orig", langue, "fr-orig", "en-orig")
+              if k in auto]
+    choix += [(auto, k, "transcription automatique traduite") for k in ("fr", "en") if k in auto]
+    for source, cle, genre in choix:
+        for f in source.get(cle, []):
+            if f.get("ext") == "json3" and f.get("url"):
+                return f["url"], f"{genre} ({cle.replace('-orig', '')})"
+    return None
+
+
+def video_youtube(url: str) -> dict:
+    """{titre, chaine, duree (s), texte, piste, url} d'après les sous-titres. ErreurWeb sinon."""
+    import shutil
+    import subprocess
+    verifier_site(url)
+    if not shutil.which("yt-dlp"):
+        raise ErreurWeb("yt-dlp n'est pas installé (sudo apt install yt-dlp)")
+    try:
+        r = subprocess.run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as e:
+        raise ErreurWeb("YouTube ne répond pas") from e
+    if r.returncode != 0:
+        journaliser(url, "fiche de la vidéo illisible")
+        derniere = (r.stderr.strip().splitlines() or ["erreur inconnue"])[-1]
+        raise ErreurWeb(f"yt-dlp n'a pas pu lire la vidéo ({derniere[:160]})")
+    try:
+        fiche = json.loads(r.stdout)
+    except ValueError as e:
+        raise ErreurWeb("réponse de yt-dlp illisible") from e
+    journaliser(url, "fiche de la vidéo lue")
+    piste = _choisir_piste(fiche)
+    if not piste:
+        raise ErreurWeb("cette vidéo n'a pas de sous-titres, je ne peux pas savoir ce qu'elle dit")
+    brut, _ = telecharger(piste[0], delai=20)
+    try:
+        evenements = json.loads(brut).get("events", [])
+    except ValueError as e:
+        raise ErreurWeb("sous-titres illisibles") from e
+    texte = " ".join(s.get("utf8", "") for ev in evenements for s in (ev.get("segs") or []))
+    texte = re.sub(r"\[[^\]]{1,20}\]", " ", texte)          # [Musique], [Applaudissements]
+    texte = re.sub(r"\s+", " ", texte).strip()
+    if len(texte) < 50:
+        raise ErreurWeb("les sous-titres de cette vidéo sont vides")
+    return {"titre": fiche.get("title") or "vidéo", "chaine": fiche.get("channel") or fiche.get("uploader") or "",
+            "duree": fiche.get("duration") or 0, "texte": texte, "piste": piste[1],
+            "url": fiche.get("webpage_url") or url}
+
+
 # ---------------------------------------------------------------- Wikipédia
 
 def wikipedia(sujet: str, langue: str = "fr") -> dict | None:

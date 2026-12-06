@@ -441,6 +441,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.35** : vidéos YouTube. Un lien YouTube collé (« résume <lien> », ou une question avec le lien)
+  est résumé d'après ses sous-titres : écrits en français ou en anglais, sinon la transcription
+  automatique. `yt-dlp` (paquet Ubuntu) lit seulement la fiche de la vidéo ; les sous-titres passent
+  par le journal du web et la liste de sites. Une vidéo longue est résumée d'après des passages pris
+  tout du long (~ 1 min 10 pour une conférence d'1 h 30).
+
 - **v0.34** : « compare le Steam Deck et la ROG Ally » (aussi « différence entre … et … », « lequel
   choisir entre … ou … ») : une recherche par produit, les 2 meilleures pages lues pour chacun, un
   tableau de critères et un verdict (~ 2 min avec le modèle local ; chiffres à vérifier dans les sources).

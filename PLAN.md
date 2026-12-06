@@ -72,11 +72,13 @@ PAS changer.
    Mode « demande avant les sites inconnus » / « lis sans demander » (par défaut : sans demander).
    En mode demander, un « oui » est retenu ; tes flux d'actualités, Wikipédia et un lien que tu colles
    toi-même ne demandent rien.
-5. **Nouvelles lectures utiles**
-   - **Surveiller une page** : « préviens-moi si le prix de … baisse » ou « si cette page change »
-     (relue une fois par jour, notification) ;
-   - **Comparer** : « compare le Steam Deck et la ROG Ally » (2 recherches, tableau) ;
-   - **Résumé de vidéo YouTube** par ses sous-titres, quand ils existent.
+5. ✅ **FAIT (v0.33 à v0.35)** — **Nouvelles lectures utiles**
+   - **Surveiller une page** (v0.33) : « surveille le prix de <lien> (sous 300 €) », « préviens-moi si
+     cette page change <lien> », « mes surveillances » (relue une fois par jour quand ARIA est ouverte,
+     voix + notification) ;
+   - **Comparer** (v0.34) : « compare le Steam Deck et la ROG Ally » (2 recherches, tableau, verdict,
+     ~ 2 min) ;
+   - **Résumé de vidéo YouTube** (v0.35) par ses sous-titres (yt-dlp lit seulement la fiche de la vidéo).
 6. **Liens cliquables** dans la fenêtre Qt : les sources [1] [2] s'ouvrent dans ton navigateur.
 
 Ce qui reste interdit, à toutes les étapes : remplir un formulaire, se connecter, acheter, publier,
