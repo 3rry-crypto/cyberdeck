@@ -325,6 +325,19 @@ moyenne de la semaine, et les 7 derniers jours. ARIA note chaque décharge quand
 à celle d'aujourd'hui. Si la batterie passe sous 80 % de santé (`"usure"` dans la section
 `surveillance`), elle te prévient (au plus une fois par mois) et l'encart BILAN le signale.
 
+### Mode de charge (conservation)
+
+« Mode conservation » : la batterie s'arrête vers 80 % (réglage `charge_types` = `Long_Life` des Lenovo IdeaPad),
+idéal quand le deck reste branché. « Charge complète » avant de partir, « charge rapide », « mode de charge » pour
+savoir où on en est. ARIA remet le mode choisi à chaque démarrage. La première fois, elle affiche une commande
+à lancer avec sudo (une règle udev qui lui donne le droit de changer ce seul réglage).
+
+## Offres d'emploi
+
+« Mes offres d'emploi » (« … de la semaine », « … du jour ») : ARIA lit les alertes reçues de LinkedIn, Indeed,
+France Travail, Welcome to the Jungle, HelloWork, Apec… et le modèle en sort un tableau Poste / Entreprise / Lieu.
+Les messages et invitations LinkedIn sont ignorés. Rien n'est marqué comme lu.
+
 ## Lancer ARIA automatiquement à l'ouverture de session (KDE)
 
 ```bash
@@ -407,6 +420,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.26** : résumé des offres d'emploi reçues par mail ; mode de charge de la batterie (conservation à 80 %).
 - **v0.25** : ARIA lit internet (Wikipédia, recherche résumée avec sources, actualités RSS, résumé d'une page) ; briefing du matin ; mails regroupés par expéditeur et désabonnement.
 - **v0.24** : sauvegarde automatique (mémoire d'ARIA, visage, moteur de jeu) avec minuteur hebdomadaire ; repérage des mails d'arnaque (⚠, mise en garde, « est-ce une arnaque ? ») ; assistant de ménage des disques.
 - **v0.23** : état du deck en onglets (système, VPN, disques, Bluetooth) avec IP publique et localisation, Wi-Fi, débit, partitions, objets Bluetooth et leurs batteries, sortie son ; commandes « mon VPN » et « batterie de mon casque ».

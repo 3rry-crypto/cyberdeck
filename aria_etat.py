@@ -236,3 +236,49 @@ def taille(octets: float) -> str:
 
 def debit_lisible(octets_s: float) -> str:
     return taille(octets_s) + "/s"
+
+
+# ---------------------------------------------------------------- mode de charge (Lenovo et autres)
+
+MODES_CHARGE = {"Long_Life": "conservation (charge limitée vers 80 %)", "Standard": "normale",
+                "Fast": "rapide", "Adaptive": "adaptative", "Trickle": "lente"}
+REGLE_UDEV = "/etc/udev/rules.d/90-aria-charge.rules"
+
+
+def _fichier_mode_charge():
+    from pathlib import Path
+    for f in sorted(Path("/sys/class/power_supply").glob("BAT*/charge_types")):
+        return f
+    return None
+
+
+def mode_charge() -> tuple[str | None, list[str]]:
+    """(mode actuel, modes possibles), ex. ("Fast", ["Fast", "Standard", "Long_Life"]). (None, []) si absent."""
+    f = _fichier_mode_charge()
+    if not f:
+        return None, []
+    try:
+        texte = f.read_text().split()
+    except OSError:
+        return None, []
+    actuel = next((m.strip("[]") for m in texte if m.startswith("[")), None)
+    return actuel, [m.strip("[]") for m in texte]
+
+
+def regler_mode_charge(mode: str) -> None:
+    """Change le mode de charge. PermissionError si la règle udev d'ARIA n'est pas installée."""
+    f = _fichier_mode_charge()
+    actuel, possibles = mode_charge()
+    if not f or mode not in possibles:
+        raise ValueError(f"mode « {mode} » non proposé par cette batterie")
+    f.write_text(mode)
+
+
+def commande_droit_charge() -> str:
+    """La commande (une seule fois, avec sudo) qui permet à l'utilisateur de changer le mode de charge."""
+    import getpass
+    groupe = getpass.getuser()
+    regle = (f'SUBSYSTEM=="power_supply", KERNEL=="BAT*", ATTR{{charge_types}}=="*", '
+             f'RUN+="/bin/chgrp {groupe} /sys%p/charge_types", RUN+="/bin/chmod g+w /sys%p/charge_types"')
+    return (f"echo '{regle}' | sudo tee {REGLE_UDEV} && sudo udevadm control --reload "
+            f"&& sudo udevadm trigger --subsystem-match=power_supply --action=change")

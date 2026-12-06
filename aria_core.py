@@ -41,7 +41,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.25"
+VERSION = "0.26"
 
 
 def utiliser_venv() -> None:

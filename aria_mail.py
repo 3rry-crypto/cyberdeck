@@ -584,6 +584,89 @@ def tri_par_expediteur(comptes: list[dict] | None = None) -> tuple[int, list[dic
     return total, sorted(tous.values(), key=lambda g: g["nombre"], reverse=True), erreurs
 
 
+# ---------------------------------------------------------------- offres d'emploi
+
+# Sites d'emploi dont les alertes arrivent par mail (domaine de l'expéditeur).
+SITES_EMPLOI = {
+    "linkedin.com": "LinkedIn", "indeed.com": "Indeed", "indeed.fr": "Indeed", "indeedemail.com": "Indeed",
+    "francetravail.fr": "France Travail", "pole-emploi.fr": "France Travail", "francetravail.org": "France Travail",
+    "welcometothejungle.com": "Welcome to the Jungle", "hellowork.com": "HelloWork", "regionsjob.com": "HelloWork",
+    "apec.fr": "Apec", "monster.fr": "Monster", "glassdoor.com": "Glassdoor", "glassdoor.fr": "Glassdoor",
+    "jobteaser.com": "JobTeaser", "meteojob.com": "Meteojob", "cadremploi.fr": "Cadremploi",
+    "malt.fr": "Malt", "free-work.com": "Free-Work", "jobijoba.com": "Jobijoba",
+}
+MOTS_OFFRE = ("offre", "offres", "emploi", "job", "jobs", "poste", "postes", "alerte", "recrute", "recrutement",
+              "candidature", "opportunite", "opportunites", "cdi", "cdd", "stage", "alternance", "freelance",
+              "mission", "missions", "hiring", "position", "positions")
+
+
+def site_emploi(mail: dict) -> str | None:
+    """Le nom du site d'emploi si ce mail en est une alerte d'offres (pas une notification de message)."""
+    dom = domaine(mail.get("adresse", ""))
+    site = next((nom for d, nom in SITES_EMPLOI.items() if _du_domaine(dom, (d,))), None)
+    if not site:
+        return None
+    sujet = " " + normaliser(mail.get("sujet", "")) + " "
+    if site == "LinkedIn" and not any(f" {m} " in sujet for m in MOTS_OFFRE):
+        return None        # LinkedIn envoie aussi des messages, des invitations, des publications…
+    return site
+
+
+def alertes_emploi(jours: int = 3, maxi: int = 8, comptes: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+    """Les mails d'offres d'emploi des `jours` derniers jours (lus ou non), les plus récents d'abord,
+    avec leur texte (`maxi` au plus). Ne marque rien comme lu."""
+    comptes = charger_comptes() if comptes is None else comptes
+    il_y_a = datetime.now() - timedelta(days=jours)
+    depuis = f"{il_y_a.day}-{MOIS_IMAP[il_y_a.month - 1]}-{il_y_a.year}"
+    trouves, erreurs = [], []
+    for compte in comptes:
+        if not compte.get("actif", True):
+            continue
+        try:
+            imap = connexion(compte)
+        except (ErreurMail, OSError) as e:
+            erreurs.append(str(e))
+            continue
+        try:
+            imap.select("INBOX", readonly=True)
+            _, donnees = imap.uid("search", None, "SINCE", depuis)
+            uids = (donnees[0] or b"").split()[-400:]
+            candidats = []
+            if uids:
+                _, reponse = imap.uid("fetch", b",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                for partie in reponse:
+                    if isinstance(partie, tuple):
+                        uid = re.search(rb"UID (\d+)", partie[0])
+                        m = _resume_entete(compte, uid.group(1).decode() if uid else "?", partie[1])
+                        m["site"] = site_emploi(m)
+                        if m["site"]:
+                            candidats.append(m)
+            candidats.sort(key=lambda m: m["date"] or datetime.min, reverse=True)
+            for m in candidats[:maxi]:
+                _, reponse = imap.uid("fetch", m["uid"], "(BODY.PEEK[])")
+                brut = next((x[1] for x in reponse if isinstance(x, tuple)), None)
+                if not brut:
+                    continue
+                msg = email.message_from_bytes(brut, policy=policy.default)
+                corps = msg.get_body(preferencelist=("plain", "html"))
+                texte = ""
+                if corps is not None:
+                    try:
+                        texte = corps.get_content()
+                    except (LookupError, ValueError):
+                        texte = (corps.get_payload(decode=True) or b"").decode("utf-8", "replace")
+                    if corps.get_content_type() == "text/html":
+                        texte = html_en_texte(texte)
+                m["texte"] = nettoyer(texte)
+                trouves.append(m)
+        except (OSError, imaplib.IMAP4.error) as e:
+            erreurs.append(f"{compte['nom']} : {e}")
+        finally:
+            _fermer(imap)
+    trouves.sort(key=lambda m: m["date"] or datetime.min, reverse=True)
+    return trouves[:maxi], erreurs
+
+
 # ---------------------------------------------------------------- la veille
 
 # Catégories surveillées au sujet du mail (et à l'expéditeur), mots normalisés.
