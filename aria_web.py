@@ -104,13 +104,80 @@ def effacer_journal() -> int:
     return n
 
 
+# ---------------------------------------------------------------- liste de sites
+# INTERDITS : jamais lus (le domaine et ses sous-domaines : « facebook.com » bloque aussi m.facebook.com).
+# MODE « demander » : un site qui n'est pas dans CONNUS passe d'abord par DEMANDER(site) -> bool,
+# posé par ARIA (elle te pose la question) ; sans DEMANDER, un site inconnu est refusé.
+
+INTERDITS: set[str] = set()
+CONNUS: set[str] = set()
+MODE = "libre"                 # « libre » : lire sans demander ; « demander » : demander avant un site inconnu
+DEMANDER = None
+TOUJOURS_CONNUS = {"127.0.0.1", "localhost", "wikipedia.org", "duckduckgo.com"}
+
+
+class SiteRefuse(ErreurWeb):
+    pass
+
+
+def nom_de_site(texte: str) -> str:
+    """« https://www.Exemple.fr/page » ou « www.exemple.fr » -> « exemple.fr »."""
+    t = texte.strip().lower()
+    if "://" not in t:
+        t = "http://" + t
+    hote = urllib.parse.urlsplit(t).hostname or ""
+    return hote[4:] if hote.startswith("www.") else hote
+
+
+def _dans(site: str, liste) -> bool:
+    return any(site == s or site.endswith("." + s) for s in liste if s)
+
+
+def est_interdit(url: str) -> bool:
+    return _dans(nom_de_site(url), INTERDITS)
+
+
+def a_demander(url: str) -> bool:
+    """Vrai si lire cette adresse demandera ton accord (mode « demander », site inconnu, pas interdit)."""
+    site = nom_de_site(url)
+    return MODE == "demander" and not _dans(site, INTERDITS) and not _dans(site, CONNUS | TOUJOURS_CONNUS)
+
+
+def verifier_site(url: str) -> None:
+    """SiteRefuse si le site est interdit, ou inconnu et refusé (mode « demander »)."""
+    site = nom_de_site(url)
+    if _dans(site, INTERDITS):
+        journaliser(url, "bloqué (site interdit)")
+        raise SiteRefuse(f"{site} est dans tes sites interdits")
+    if MODE != "demander" or _dans(site, CONNUS | TOUJOURS_CONNUS):
+        return
+    if DEMANDER is not None and DEMANDER(site):
+        CONNUS.add(site)
+        return
+    journaliser(url, "pas lu (site inconnu refusé)")
+    raise SiteRefuse(f"tu n'as pas autorisé {site}")
+
+
+class _Redirections(urllib.request.HTTPRedirectHandler):
+    """Une redirection vers un autre site est vérifiée AVANT d'être suivie."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if nom_de_site(newurl) != nom_de_site(req.full_url):
+            verifier_site(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OUVREUR = urllib.request.build_opener(_Redirections)
+
+
 def telecharger(url: str, delai: int = 10) -> tuple[str, str]:
-    """(texte, url finale). Refuse ce qui n'est pas du texte et ce qui n'est pas http(s)."""
+    """(texte, url finale). Refuse ce qui n'est pas du texte et ce qui n'est pas http(s), et les sites
+    interdits ou refusés (avant la requête, et encore après une redirection)."""
     if not re.match(r"^https?://", url, re.I):
         raise ErreurWeb("seules les adresses http(s) sont lues")
+    verifier_site(url)
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept-Language": "fr,en;q=0.5"})
     try:
-        with urllib.request.urlopen(req, timeout=delai) as r:
+        with _OUVREUR.open(req, timeout=delai) as r:
             genre = (r.headers.get("Content-Type") or "").lower()
             if genre and not any(genre.startswith(t) for t in TYPES_LUS):
                 journaliser(url, "refusé (pas du texte)")

@@ -273,6 +273,7 @@ class Aria:
         self.cerveau_pret = False
         aria_web.JOURNAL_ACTIF = self.config.get("web", {}).get("journal", True)   # web.jsonl
         self.journal = charger_journal()
+        self.appliquer_liste_sites()
         self.memoire_longue = MemoireLongue(self.cerveau, self.config.get("ia_locale", {}))
         # Journal en cours de route : un résumé tous les N échanges avec le modèle
         self.journal_tous_les = self.config.get("ia_locale", {}).get("journal_tous_les", 6)
@@ -297,6 +298,11 @@ class Aria:
               "journal du web", "journal web", "journal internet", "tu es allee sur quels sites",
               "tu as lu quels sites", "qu as tu lu sur internet", "qu as tu regarde sur internet"],
              self.cmd_journal_web),
+            (["sites interdits", "site interdit", "interdis le site", "interdis", "interdit le site",
+              "bloque le site", "bloque l acces a", "autorise le site", "debloque le site", "liste des sites",
+              "mes sites", "sites inconnus", "site inconnu", "demande avant", "demande moi avant",
+              "lis sans demander", "lire sans demander", "ne demande plus", "sites connus", "sites autorises"],
+             self.cmd_sites),
             (["sauvegarde", "sauvegarder", "sauvegardes", "backup", "copie de securite"], self.cmd_sauvegarde),
             (["nettoie le", "nettoie la", "nettoie tout", "vide la corbeille", "vider la corbeille",
               "vide le cache", "vide les caches", "nettoyer le", "nettoyer tout"], self.cmd_nettoyer),
@@ -613,6 +619,7 @@ class Aria:
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
+                                    self.cmd_sites,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -650,6 +657,7 @@ class Aria:
         sans_nom = phrase
         if not corrige:
             aria_web.POURQUOI = original or phrase       # noté dans le journal du web si une page est lue
+            self.phrase_brute = original or phrase       # avec ses points (« facebook.com »)
         nom_ia = normaliser(self.config["nom_ia"])
         if sans_nom.startswith(nom_ia + " "):          # « ARIA, lance htop » -> « lance htop »
             sans_nom = sans_nom[len(nom_ia) + 1:]
@@ -834,6 +842,10 @@ class Aria:
         t.add_row("cherche <…> sur youtube / google", "Une recherche (aussi « mets Daft Punk sur YouTube »)")
         t.add_row("qu'as-tu consulté aujourd'hui ?", "Journal du web : sites lus par ARIA (aussi hier, la semaine ; "
                   "« efface le journal du web »)")
+        t.add_row("interdis le site <adresse>", "ARIA ne lit ni n'ouvre plus ce site (« autorise le site … », "
+                  "« mes sites interdits »)")
+        t.add_row("demande avant les sites inconnus", "Mode prudent : ARIA demande avant un nouveau site "
+                  "(« lis sans demander » pour revenir)")
         t.add_row("apprends le mot <mot>, mes mots", "M'apprendre un mot (nom anglais, appli…) pour l'écoute")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
         t.add_row("quitter", "Mettre l'IA en veille")
@@ -1942,14 +1954,27 @@ class Aria:
             console.print(Text(f"🌐 Recherche : {e}. Je regarde sur Wikipédia.", style="yellow"))
             self.cmd_wikipedia("wikipedia " + question)
             return
+        interdits = [r for r in resultats if aria_web.est_interdit(r["url"])]
+        resultats = [r for r in resultats if r not in interdits]
+        if interdits:
+            console.print(Text(f"🚫 {len(interdits)} résultat{'s' if len(interdits) > 1 else ''} écarté"
+                               f"{'s' if len(interdits) > 1 else ''} (sites interdits).", style="dim"))
         if not resultats:
             self.voix.parler(f"Je n'ai rien trouvé pour « {question} ».")
             return
+        # mode « demander » : les questions AVANT la lecture en parallèle (pas pendant)
+        for r in resultats[:3]:
+            if aria_web.a_demander(r["url"]):
+                self.demander_site(aria_web.nom_de_site(r["url"]))
         pages = []
         import concurrent.futures
-        with console.status("[cyan]🌐 Je lis les premiers résultats…[/]", spinner="dots"):
-            with concurrent.futures.ThreadPoolExecutor(3) as pool:
-                lus = list(pool.map(lambda r: self._lire_sans_erreur(r["url"]), resultats[:3]))
+        aria_web.DEMANDER = None       # pendant la lecture : un site inconnu (refusé, redirection) n'est pas lu
+        try:
+            with console.status("[cyan]🌐 Je lis les premiers résultats…[/]", spinner="dots"):
+                with concurrent.futures.ThreadPoolExecutor(3) as pool:
+                    lus = list(pool.map(lambda r: self._lire_sans_erreur(r["url"]), resultats[:3]))
+        finally:
+            aria_web.DEMANDER = self.demander_site
         for r, page in zip(resultats[:3], lus):
             # 3 pages, 1 800 caractères chacune (limite du modèle) : les passages qui parlent de la question,
             # pas seulement le début de la page
@@ -2011,12 +2036,17 @@ class Aria:
 
     def cmd_page(self, url: str, original: str = "") -> None:
         """Un lien collé : ARIA lit la page et la résume (ou répond à la question posée avec le lien)."""
+        if aria_web.a_demander(url):         # tu as collé le lien toi-même : c'est ton accord (pour la session)
+            aria_web.CONNUS.add(aria_web.nom_de_site(url))
+        aria_web.DEMANDER = None             # une redirection vers un autre site inconnu n'est pas suivie
         try:
             with console.status(f"[cyan]🌐 Je lis {aria_web.domaine(url)}…[/]", spinner="dots"):
                 page = aria_web.lire_page(url, self.PAGE_MAXI)
         except aria_web.ErreurWeb as e:
             self.voix.parler(f"Je n'ai pas pu lire cette page : {e}.", style="yellow", brut=True)
             return
+        finally:
+            aria_web.DEMANDER = self.demander_site
         console.print(Text(f"🌐 {page['titre']} — {page['url']}", style="dim"))
         if len(page["texte"]) < 200:
             self.voix.parler("Cette page n'a presque pas de texte lisible (elle demande peut-être une connexion, "
@@ -2056,6 +2086,117 @@ class Aria:
 
     def flux_actus(self) -> dict[str, str]:
         return self.config.get("web", {}).get("flux") or aria_web.FLUX_PAR_DEFAUT
+
+    # ---------------- liste de sites (interdits, mode « demander ») ----------------
+
+    def appliquer_liste_sites(self) -> None:
+        """Passe à aria_web les sites interdits (config.json + ceux dits à la voix), les sites déjà
+        autorisés et le mode (« libre » ou « demander »)."""
+        web = self.config.get("web", {})
+        aria_web.INTERDITS = {aria_web.nom_de_site(s) for s in web.get("sites_interdits", [])
+                              + self.memoire.get("sites_interdits", []) if s}
+        connus = set(self.memoire.get("sites_connus", []))
+        connus |= {aria_web.nom_de_site(u) for u in self.flux_actus().values()}   # tes flux d'actualités
+        aria_web.CONNUS = {s for s in connus if s}
+        aria_web.MODE = self.memoire.get("web_mode") or web.get("mode", "libre")
+        aria_web.DEMANDER = self.demander_site
+
+    def demander_site(self, site: str) -> bool:
+        """Mode « demander » : la première fois qu'ARIA veut lire un site, elle te demande. Un oui est retenu."""
+        self.voix.parler(f"Je ne connais pas encore {site}. Je peux le lire ?", brut=True)
+        if not self.confirmer():
+            self.voix.parler(f"D'accord, je ne lis pas {site}.", style="dim")
+            return False
+        connus = self.memoire.setdefault("sites_connus", [])
+        if site not in connus:
+            connus.append(site)
+            sauver_memoire(self.memoire)
+        return True
+
+    def site_dans_phrase(self, phrase: str) -> str | None:
+        """Le site dont parle la phrase : « facebook.com », « www.leboncoin.fr », « youtube »."""
+        brute = getattr(self, "phrase_brute", "") or phrase
+        m = re.search(r"(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:/\S*)?", brute.lower())
+        if m:
+            return aria_web.nom_de_site(m.group(1))
+        mots = phrase.split()
+        for i in range(len(mots) - 1):          # « facebook com » (les points ont sauté)
+            if mots[i + 1] in ("com", "fr", "net", "org", "tv", "io", "eu", "be", "ch", "ca", "me", "info"):
+                return f"{mots[i]}.{mots[i + 1]}"
+        for cle in sorted(aria_outils.SITES, key=len, reverse=True):     # « youtube », « reddit »
+            if re.search(rf"\b{re.escape(cle)}\b", phrase):
+                return aria_web.nom_de_site(aria_outils.SITES[cle][1])
+        return None
+
+    def cmd_sites(self, phrase: str) -> None:
+        """« interdis le site facebook.com », « autorise le site … », « mes sites interdits »,
+        « demande avant les sites inconnus », « lis sans demander »."""
+        web = self.config.get("web", {})
+        if contient(phrase, ["demande avant", "demande moi avant", "demander avant"]):
+            self.memoire["web_mode"] = "demander"
+            sauver_memoire(self.memoire)
+            self.appliquer_liste_sites()
+            self.voix.parler("C'est noté : avant de lire un site que je ne connais pas, je te demanderai. "
+                             "Chaque site que tu autorises est retenu.")
+            return
+        if contient(phrase, ["sans demander", "ne demande plus", "arrete de demander"]):
+            self.memoire["web_mode"] = "libre"
+            sauver_memoire(self.memoire)
+            self.appliquer_liste_sites()
+            self.voix.parler("D'accord : je lis les sites sans demander (sauf tes sites interdits).")
+            return
+        interdire = contient(phrase, ["interdis", "interdit le", "bloque"])
+        autoriser = contient(phrase, ["autorise", "debloque", "retire"])
+        if interdire or autoriser:
+            site = self.site_dans_phrase(phrase)
+            if not site:
+                self.voix.parler("Quel site ? Donne-moi son adresse, par exemple « interdis le site facebook.com ».")
+                return
+            perso = self.memoire.setdefault("sites_interdits", [])
+            if interdire:
+                if aria_web._dans(site, aria_web.INTERDITS):
+                    self.voix.parler(f"{site} est déjà interdit.", brut=True)
+                    return
+                perso.append(site)
+                self.memoire["sites_connus"] = [s for s in self.memoire.get("sites_connus", []) if s != site]
+                sauver_memoire(self.memoire)
+                self.appliquer_liste_sites()
+                self.voix.parler(f"C'est noté : je ne lirai plus {site} (ni ses sous-domaines), "
+                                 "et je ne l'ouvrirai plus dans ton navigateur.", brut=True)
+                return
+            if site in perso:
+                perso.remove(site)
+            dans_config = [s for s in web.get("sites_interdits", []) if aria_web.nom_de_site(s) == site]
+            connus = self.memoire.setdefault("sites_connus", [])
+            if site not in connus:
+                connus.append(site)
+            sauver_memoire(self.memoire)
+            self.appliquer_liste_sites()
+            if dans_config:
+                self.voix.parler(f"{site} est interdit dans config.json (section web, sites_interdits) : "
+                                 "c'est là qu'il faut le retirer.", brut=True)
+            else:
+                self.voix.parler(f"{site} est autorisé.", brut=True)
+            return
+        # « mes sites interdits », « liste des sites »
+        mode = ("je demande avant un site inconnu" if aria_web.MODE == "demander"
+                else "je lis les sites sans demander")
+        if aria_web.INTERDITS:
+            t = Table(border_style="cyan", title="🚫 Sites interdits")
+            t.add_column("Site", style="bold")
+            t.add_column("Où", style="dim")
+            perso = {aria_web.nom_de_site(s) for s in self.memoire.get("sites_interdits", [])}
+            for s in sorted(aria_web.INTERDITS):
+                t.add_row(s, "dit à ARIA" if s in perso else "config.json")
+            console.print(t)
+            debut = f"{len(aria_web.INTERDITS)} site{'s' if len(aria_web.INTERDITS) > 1 else ''} interdit" \
+                    f"{'s' if len(aria_web.INTERDITS) > 1 else ''}"
+        else:
+            debut = "Aucun site interdit"
+        connus = self.memoire.get("sites_connus", [])
+        fin = (f" ; {len(connus)} site{'s' if len(connus) > 1 else ''} déjà autorisé{'s' if len(connus) > 1 else ''}"
+               if aria_web.MODE == "demander" and connus else "")
+        self.voix.parler(f"{debut}. Mode : {mode}{fin}.", brut=True)
 
     def cmd_journal_web(self, phrase: str) -> None:
         """« qu'as-tu consulté aujourd'hui ? », « historique web d'hier / de la semaine », « efface le journal
@@ -2911,6 +3052,10 @@ class Aria:
             else:
                 self.voix.parler(f"Je voudrais {action.description}, mais il me manque un outil : "
                                  f"{action.manque}.", style="yellow", brut=True)
+            return
+        if action.outil == "site" and action.commande and aria_web.est_interdit(action.commande[-1]):
+            self.voix.parler(f"{aria_web.nom_de_site(action.commande[-1])} est dans tes sites interdits : "
+                             "je ne l'ouvre pas. (« autorise le site … » pour le retirer.)", brut=True)
             return
         if self.outils.faut_confirmer(action):
             if action.critique:

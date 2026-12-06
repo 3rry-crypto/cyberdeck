@@ -441,6 +441,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.32** : liste de sites. « interdis le site facebook.com » / « autorise le site … » /
+  « mes sites interdits » (aussi `sites_interdits` dans la section `web` de `config.json`) : un site
+  interdit n'est jamais lu ni ouvert, même via une redirection. « demande avant les sites inconnus » :
+  ARIA demande la première fois qu'elle veut lire un site (un oui est retenu) ; « lis sans demander »
+  pour revenir au mode par défaut.
+
 - **v0.31** : journal du web. Chaque page lue, recherche ou flux est noté dans
   `~/.config/cyberdeck/web.jsonl` (date, site, pourquoi, résultat ; jamais le contenu).
   « qu'as-tu consulté aujourd'hui ? » (ou hier, cette semaine, tout), « efface le journal du web ».

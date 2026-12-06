@@ -66,8 +66,12 @@ PAS changer.
    contenu ; 2 Mo max). « qu'as-tu consulté aujourd'hui ? », « … hier / cette semaine / tout »,
    « efface le journal du web » (confirmé). Désactivable dans `config.json` (web › journal).
    C'est le « niveau 4 : internet surveillé ». La météo (Open-Meteo) et l'agenda iCloud n'y sont pas.
-4. **Liste de sites** : sites interdits (`config.json`, section web) et, si tu veux, mode « demander
-   avant un site inconnu » (aujourd'hui : « lire sans demander », ton choix).
+4. ✅ **FAIT (v0.32)** — **Liste de sites** : « interdis le site facebook.com » (le site et ses
+   sous-domaines ; ni lu, ni ouvert dans le navigateur, même après une redirection), « autorise le site … »,
+   « mes sites interdits » ; liste fixe possible dans `config.json` (web › sites_interdits).
+   Mode « demande avant les sites inconnus » / « lis sans demander » (par défaut : sans demander).
+   En mode demander, un « oui » est retenu ; tes flux d'actualités, Wikipédia et un lien que tu colles
+   toi-même ne demandent rien.
 5. **Nouvelles lectures utiles**
    - **Surveiller une page** : « préviens-moi si le prix de … baisse » ou « si cette page change »
      (relue une fois par jour, notification) ;
