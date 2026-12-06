@@ -263,12 +263,16 @@ class AriaQt(aria.Aria):
         self.voix.parler(f"Voici tes {len(apps)} applications. Double-clic sur l'une d'elles, "
                          "ou dis « lance », suivi du nom : je te demanderai toujours avant.")
 
-    def cmd_mails(self, phrase: str) -> None:
-        super().cmd_mails(phrase)
-        if self.f.ouvrir_mails_apres:
-            self.f.ouvrir_mails_apres = False
-            if self.derniers_mails:
-                self.f.depuis_moteur(self.f.parcourir_mails)
+    def afficher_page_mails(self, page: int) -> bool:
+        """Dans la fenêtre Qt, la liste des mails s'ouvre dans sa propre fenêtre (pas de tableau dans
+        la discussion). « suivants », « page 3 »… y font défiler la liste."""
+        mails = self.derniers_mails
+        pages = max(1, -(-len(mails) // self.PAGE_MAILS))
+        if not 0 <= page < pages:
+            return False
+        self.page_mails = page
+        self.f.depuis_moteur(self.f.parcourir_mails, page * self.PAGE_MAILS)
+        return True
 
     def verifier_transcription(self, texte: str) -> str:
         self.f.depuis_moteur(self.f.preremplir, texte)
@@ -559,6 +563,7 @@ class DialogueMails(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.resizeColumnsToContents()
         self.table.selectRow(min(position, len(mails) - 1))
+        self.table.scrollToItem(self.table.item(min(position, len(mails) - 1), 0), QAbstractItemView.PositionAtTop)
         self.table.doubleClicked.connect(lambda _i: self.fermer("lire"))
         aide = QLabel("Entrée ou double-clic : lire  ·  R : résumer  ·  Échap : fermer   "
                       "(✓ = déjà ouvert ici ; rien n'est marqué comme lu dans ta messagerie)")
@@ -637,7 +642,6 @@ class FenetreAria(QMainWindow):
         self.passer_ecriture = threading.Event()
         self.ecoute_demandee = False
         self.verification = False
-        self.ouvrir_mails_apres = False
         self.capteurs_en_cours = False
         self.ecrit = False        # une phrase s'écrit (la bouche bouge sans voix)
         self.reflechit = False    # « ARIA réfléchit… » : halo magenta
@@ -721,7 +725,7 @@ class FenetreAria(QMainWindow):
             grille.addWidget(b, (i - 1) // 2, (i - 1) % 2)
         droite.addLayout(grille)
         for texte, nom_objet, action in (("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
-                                          ("✉ Mes mails (F8)", "mails", self.parcourir_mails)):
+                                          ("✉ Mes mails (F8)", "mails", lambda: self.parcourir_mails())):
             b = QPushButton(texte, objectName=nom_objet)
             b.clicked.connect(action)
             droite.addWidget(b)
@@ -752,7 +756,7 @@ class FenetreAria(QMainWindow):
                                ("F1", lambda: self.envoyer("aide")), ("F2", lambda: self.envoyer("état")),
                                ("F3", lambda: self.envoyer("journal")),
                                ("F4", lambda: self.envoyer("mes applications")),
-                               ("F7", lambda: self.envoyer("bilan")), ("F8", self.parcourir_mails)):
+                               ("F7", lambda: self.envoyer("bilan")), ("F8", lambda: self.parcourir_mails())):
             QShortcut(QKeySequence(touche), self, activated=action)
 
         self._preparer_icone_veille()
@@ -996,13 +1000,13 @@ class FenetreAria(QMainWindow):
             return
         self.envoyer("vérification", afficher=False)
 
-    def parcourir_mails(self) -> None:
+    def parcourir_mails(self, position: int | None = None) -> None:
         moteur = self.moteur
         if not moteur.derniers_mails:
-            self.ouvrir_mails_apres = True
-            self.envoyer("mes mails")
+            self.envoyer("mes mails")   # ARIA relève les boîtes, puis cette fenêtre s'ouvre
             return
-        position = max(0, getattr(moteur, "mail_courant", 1) - 1)
+        if position is None:
+            position = max(0, getattr(moteur, "mail_courant", 1) - 1)
         dialogue = DialogueMails(self, moteur.derniers_mails, moteur.quand_mail, position,
                                  getattr(moteur, "mails_ouverts", set()))
         dialogue.choisi.connect(lambda choix: (
