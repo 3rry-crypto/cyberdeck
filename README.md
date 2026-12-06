@@ -441,6 +441,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.34** : « compare le Steam Deck et la ROG Ally » (aussi « différence entre … et … », « lequel
+  choisir entre … ou … ») : une recherche par produit, les 2 meilleures pages lues pour chacun, un
+  tableau de critères et un verdict (~ 2 min avec le modèle local ; chiffres à vérifier dans les sources).
+
 - **v0.33** : surveiller des pages (`aria_veille_web.py`). « surveille le prix de <lien> » (option
   « sous 300 € »), « préviens-moi si cette page change <lien> », « mes surveillances »,
   « vérifie mes surveillances », « arrête de surveiller le 2 ». Pages relues une fois par jour quand
