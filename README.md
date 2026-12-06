@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20.7** : garde-fou de la mémoire dans l'interface Qt : la croix met en veille ET écrit le journal (ou éteint proprement s'il n'y a pas de barre des tâches) ; fin de session KDE et arrêt du système (SIGTERM/SIGHUP) enregistrent journal et mémoire avant de partir.
 - **v0.20.6** : interface Qt : « mes mails » ouvre directement la fenêtre des mails, sans tableau dans la discussion ; « suivants » / « page N » y font défiler la liste.
 - **v0.20.5** : plus de doublon « Tu as N mails non lus… » juste après « mes mails » ; la fenêtre Qt s'ouvre agrandie (tableaux à pleine largeur dès le départ).
 - **v0.20.4** : interface Qt : les fenêtres « Mes applications » et « Mes mails » ne bloquent plus ARIA ; elles restent ouvertes à côté et la saisie revient à ARIA après un choix.

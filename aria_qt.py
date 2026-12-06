@@ -24,13 +24,14 @@ import queue
 import random
 import subprocess
 import shutil
+import signal
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, Signal, Slot
+    from PySide6.QtCore import QEventLoop, QObject, QRectF, QSize, Qt, QTimer, Signal, Slot
     from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen,
                                QPixmap, QRadialGradient, QShortcut, QTextCursor)
     from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QGridLayout, QHBoxLayout,
@@ -50,7 +51,7 @@ import aria
 import aria_core
 
 DOSSIER_VISAGE = Path.home() / ".local" / "share" / "cyberdeck" / "visage"
-TEXTE, CAPTEURS = "texte", "capteurs"
+TEXTE, CAPTEURS, SAUVER = "texte", "capteurs", "sauver"
 
 FOND = "#070b12"
 CYAN, MAGENTA, JAUNE, VERT, ROUGE = "#3ee6ff", "#c792ea", "#ffcb6b", "#7fe07f", "#ff5370"
@@ -172,7 +173,9 @@ class ConsoleQt:
         self.f.depuis_moteur(self.f.signaler_attente, True)
         while True:
             genre, contenu = self.f.file.get()
-            if genre == TEXTE:
+            if genre == SAUVER:
+                self.f.sauver_memoire()
+            elif genre == TEXTE:
                 self.f.depuis_moteur(self.f.signaler_attente, False)
                 return contenu
 
@@ -646,6 +649,8 @@ class FenetreAria(QMainWindow):
         self.ecrit = False        # une phrase s'écrit (la bouche bouge sans voix)
         self.reflechit = False    # « ARIA réfléchit… » : halo magenta
         self.quitter_vraiment = False
+        self.sauvegarde_finie = threading.Event()
+        self.sauvegarde_finie.set()
         aria.console = ConsoleQt(self)
         self.moteur = AriaQt(self)
         nom = self.moteur.config["nom_ia"]
@@ -800,14 +805,52 @@ class FenetreAria(QMainWindow):
             self.saisie.setFocus()
 
     def closeEvent(self, event) -> None:
-        if self.quitter_vraiment or self.icone_veille is None or not self.moteur.actif:
+        """Garde-fou : la croix ne fait jamais perdre la mémoire de la conversation."""
+        if self.quitter_vraiment or not self.moteur.actif:
             event.accept()
             return
-        event.ignore()   # fermer = veille : ARIA reste dans la barre des tâches
-        self.hide()
-        self.icone_veille.showMessage(self.moteur.config["nom_ia"], "Je reste en veille ici. "
-                                      "Clic sur l'icône pour me rouvrir, Ctrl+Q pour m'éteindre.",
-                                      self.icone, 4000)
+        event.ignore()
+        if self.icone_veille is None:   # pas de barre des tâches : extinction propre (journal + au revoir)
+            self.envoyer("quitter")
+            return
+        self.hide()   # fermer = veille, et ARIA note tout de suite la conversation dans son journal
+        self.demander_sauvegarde()
+        self.icone_veille.showMessage(self.moteur.config["nom_ia"], "Je reste en veille ici et je note notre "
+                                      "conversation dans mon journal. Clic sur l'icône pour me rouvrir, "
+                                      "Ctrl+Q pour m'éteindre.", self.icone, 5000)
+
+    # -- garde-fou de la mémoire -------------------------------------------------
+    def demander_sauvegarde(self) -> None:
+        self.sauvegarde_finie.clear()
+        self.file.put((SAUVER, None))
+
+    def sauver_memoire(self) -> None:
+        """Dans le fil du moteur : batterie, journal (échanges pas encore notés) et mémoire."""
+        try:
+            self.moteur.historique_batterie.sauver()
+            self.moteur.ecrire_journal()
+            aria_core.sauver_memoire(self.moteur.memoire)
+        except Exception as e:
+            self.depuis_moteur(self.ecrire, Text(f"Mémoire : enregistrement incomplet ({e!r})", style="red"))
+        finally:
+            self.sauvegarde_finie.set()
+
+    def fin_de_session(self, _gestionnaire=None) -> None:
+        """KDE ferme la session (ou éteint l'ordinateur) : on enregistre avant de partir (30 s max)."""
+        if not self.moteur.actif or self.quitter_vraiment:
+            return
+        self.demander_sauvegarde()
+        limite = time.time() + 30
+        while not self.sauvegarde_finie.is_set() and time.time() < limite:
+            QApplication.processEvents(QEventLoop.AllEvents, 100)
+            time.sleep(0.05)
+
+    def arret_demande(self) -> None:
+        """Signal d'arrêt du système (SIGTERM, SIGHUP) : vraie extinction, journal compris."""
+        if self.moteur.actif and not self.quitter_vraiment:
+            self.envoyer("quitter", afficher=False)
+        else:
+            self.fermer_vraiment()
 
     # -- appels depuis le moteur (autre fil) -----------------------------------
     def depuis_moteur(self, fonction, *args) -> None:
@@ -885,6 +928,9 @@ class FenetreAria(QMainWindow):
             dernier_message = time.time()
             while self.moteur.actif:
                 genre, contenu = self.file.get()
+                if genre == SAUVER:
+                    self.sauver_memoire()
+                    continue
                 if genre == CAPTEURS:
                     self.moteur.verifier_alertes(contenu)
                     if (inactivite and self.moteur.cerveau.session
@@ -1044,6 +1090,10 @@ def main() -> None:
     fenetre = FenetreAria()
     fenetre.showMaximized()   # les tableaux prennent la largeur de la fenêtre au moment où ils s'affichent
     fenetre.demarrer_moteur()
+    # garde-fous : fin de session KDE, arrêt du système
+    app.commitDataRequest.connect(fenetre.fin_de_session)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: QTimer.singleShot(0, fenetre.arret_demande))
     app.exec()
 
 
