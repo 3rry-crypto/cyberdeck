@@ -226,10 +226,18 @@ tes applications), puis corrige ce qui reste juste après « lance », « ouvre 
   `cherche sur google …` : une recherche. (Confirmation demandée, comme les autres outils ;
   ajoute `"site"` à `sans_confirmation` dans `config.json` pour t'en passer.)
 
-## Les e-mails (lecture seule)
+## Les e-mails
 
-ARIA lit tes boîtes en IMAP **sans jamais rien modifier** : rien n'est marqué comme lu,
-déplacé, effacé ni envoyé.
+ARIA lit tes boîtes en IMAP en lecture seule : lire un mail ne le marque pas comme lu, et elle
+n'envoie jamais rien. Elle ne modifie ta boîte que sur demande, **après ta confirmation** :
+
+- « corbeille 3 », « mets les mails d'Amazon à la corbeille », « mets les arnaques à la corbeille » :
+  les mails vont dans la **corbeille** de ta messagerie (récupérables ~30 jours), jamais effacés
+  définitivement ; jamais toute une boîte d'un coup ;
+- « marque comme lus le 3 », « marque tout comme lu ».
+
+Les numéros sont ceux de « mes expéditeurs ». ARIA cherche d'abord sans rien toucher, annonce le
+nombre exact de mails, et ne fait rien sans ton « oui ».
 
 1. Dans un terminal : `python3 configurer_mail.py` (ou dis « configure mes mails » à ARIA).
    - **Gmail** : il faut un *mot de passe d'application*, avec la validation en 2 étapes activée :
@@ -420,6 +428,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.27** : ranger les mails après confirmation : corbeille par expéditeur ou pour les arnaques,
+  marquer comme lus (par expéditeur ou tout) ; « mes expéditeurs » reconnu.
 - **v0.26** : résumé des offres d'emploi reçues par mail ; mode de charge de la batterie (conservation à 80 %).
 - **v0.25** : ARIA lit internet (Wikipédia, recherche résumée avec sources, actualités RSS, résumé d'une page) ; briefing du matin ; mails regroupés par expéditeur et désabonnement.
 - **v0.24** : sauvegarde automatique (mémoire d'ARIA, visage, moteur de jeu) avec minuteur hebdomadaire ; repérage des mails d'arnaque (⚠, mise en garde, « est-ce une arnaque ? ») ; assistant de ménage des disques.

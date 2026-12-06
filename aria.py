@@ -369,6 +369,10 @@ class Aria:
               "alertes emploi", "alertes d emploi", "mes offres", "annonces d emploi",
               "chercher du travail", "recherche d emploi", "propositions de poste", "offres linkedin",
               "offres indeed"], self.cmd_offres_emploi),
+            (["corbeille", "jette les mails", "jette ces mails", "jette tous les mails", "supprime les mails",
+              "supprime ces mails", "supprime mes mails", "supprime tous les mails", "efface les mails",
+              "efface ces mails", "efface mes mails", "efface tous les mails", "comme lu", "comme lus",
+              "marque lu", "marque lus", "marquer lu", "marquer lus", "marque les lus", "en lu"], self.cmd_ranger),
             (["desabonne moi", "desabonner", "desabonnement", "desinscris moi", "me desinscrire",
               "me desabonner"], self.cmd_desabonner),
             (["par expediteur", "par expediteurs", "trie par expediteur", "qui m envoie le plus",
@@ -599,6 +603,7 @@ class Aria:
                                     self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
                                     self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
                                     self.cmd_arnaque, self.cmd_expediteurs, self.cmd_desabonner, self.cmd_mails_suivis,
+                                    self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda,
                                     self.cmd_vocabulaire,
@@ -712,8 +717,12 @@ class Aria:
         t.add_row("état", "Rapport complet du système")
         t.add_row("bilan", "Ce qui demande ton attention, avec mes conseils (F7)")
         t.add_row("santé de la batterie", "Usure, cycles, autonomie, les 7 derniers jours")
-        t.add_row("configure mes mails", "Ajouter une boîte (Gmail, iCloud, Proton…) — lecture seule")
+        t.add_row("configure mes mails", "Ajouter une boîte (Gmail, iCloud, Proton…)")
         t.add_row("mes mails", "Les mails non lus de toutes tes boîtes")
+        t.add_row("mes expéditeurs", "Les non-lus regroupés par expéditeur, numérotés")
+        t.add_row("corbeille 3, corbeille Amazon", "Mettre à la corbeille les mails d'un expéditeur (je demande avant)")
+        t.add_row("marque comme lus le 3, marque tout comme lu", "Marquer comme lus (je demande avant)")
+        t.add_row("mets les arnaques à la corbeille", "Les mails marqués ⚠ (je demande avant)")
         t.add_row("lis le mail 2, résume le mail 2", "Lire à voix haute, ou résumer (modèle local)")
         t.add_row("suivants, page 3, lis le suivant", "Parcourir les mails (F8 : avec les flèches)")
         t.add_row("mes mails icloud", "Une seule boîte")
@@ -1373,7 +1382,8 @@ class Aria:
             return
         self.expediteurs = groupes[:30]
         t = Table(border_style="cyan", title=f"✉ {total} non-lus, par expéditeur",
-                  caption="« désabonne-moi du N » · « que ceux de … » pour les voir · rien n'est modifié dans ta boîte")
+                  caption="« corbeille N » · « marque comme lus le N » · « désabonne-moi du N » · "
+                          "« que ceux de … » pour les voir · je demande toujours avant de modifier ta boîte")
         t.add_column("n°", justify="right")
         t.add_column("Expéditeur", style="bold", max_width=26, no_wrap=True)
         t.add_column("Adresse", style="dim", max_width=30, no_wrap=True)
@@ -1393,7 +1403,93 @@ class Aria:
         self.voix.parler(f"Tu as {total} mails non lus venant de {len(groupes)} expéditeurs. Les dix plus bavards "
                          f"en font {part} %, à commencer par {top[0]['de']} avec {top[0]['nombre']} mails. "
                          f"{abonnables} d'entre eux proposent un désabonnement : dis « désabonne-moi du 1 », "
-                         "par exemple. Je ne supprime ni ne déplace rien.", brut=True)
+                         "par exemple. Pour faire le ménage : « corbeille 1 » ou « marque comme lus le 1 » ; "
+                         "je te demanderai toujours avant.", brut=True)
+        self.sujet_courant = "mails"
+
+    MOTS_CORBEILLE = ("corbeille", "jette", "supprime", "efface")
+    MOTS_SANS_SENS = {"mets", "met", "mettre", "a", "la", "le", "les", "l", "dans", "de", "d", "du", "des", "en",
+                      "mail", "mails", "e", "message", "messages", "tous", "tout", "toutes", "ceux", "celui", "ces",
+                      "mes", "comme", "lu", "lus", "marque", "marquer", "marques", "corbeille", "jette", "supprime",
+                      "efface", "moi", "stp", "s", "il", "te", "plait", "aria", "ma", "boite", "et", "numero", "n"}
+
+    def cmd_ranger(self, phrase: str) -> None:
+        """« corbeille 3 », « marque comme lus les mails d'Amazon », « mets les arnaques à la corbeille »,
+        « marque tout comme lu ». Cherche d'abord sans rien toucher, annonce le nombre exact, demande, puis agit.
+        La corbeille seulement : rien n'est effacé définitivement."""
+        if not aria_mail.charger_comptes():
+            self.voix.parler("Je n'ai encore aucune boîte mail. Dis « configure mes mails » pour en ajouter une.")
+            return
+        mots = phrase.split()
+        action = "corbeille" if any(m in mots for m in self.MOTS_CORBEILLE) else "lu"
+        verbe = "mettre à la corbeille" if action == "corbeille" else "marquer comme lus"
+        groupes = getattr(self, "expediteurs", None) or []
+        adresses = cibles = None
+        if contient(phrase, ["arnaque", "arnaques", "suspect", "suspects", "louche", "louches", "frauduleux"]):
+            with console.status("[cyan]✉ Je relève les mails suspects…[/]", spinner="dots"):
+                mails, _, erreurs, _ = aria_mail.tous_les_non_lus()
+            cibles = {}
+            for m in mails:
+                if aria_mail.est_suspect(m) and m.get("adresse"):
+                    cibles.setdefault(m["compte"], {})[m["uid"]] = m["adresse"].lower()
+            if not cibles:
+                self.voix.parler("Je ne vois aucun mail suspect parmi tes non-lus récents.")
+                return
+            quoi = "suspects (marqués ⚠)"
+        else:
+            numeros = [int(m) for m in mots if m.isdigit()] or ([self.numero_dans(phrase)] if self.numero_dans(phrase) else [])
+            choisis = [groupes[n - 1] for n in numeros if 1 <= n <= len(groupes)]
+            restants = [m for m in mots if m not in self.MOTS_SANS_SENS and not m.isdigit()
+                        and m not in self.ORDINAUX and len(m) > 1]
+            if not choisis and restants and groupes:
+                choisis = [g for g in groupes
+                           if all(r in normaliser(f"{g['de']} {g['adresse'].replace('@', ' ').replace('.', ' ')}").split()
+                                  for r in restants)]
+            choisis = [g for g in choisis if g.get("adresse")]
+            if choisis:
+                adresses = {g["adresse"].lower() for g in choisis}
+                noms = ", ".join(g["de"] for g in choisis[:5]) + ("…" if len(choisis) > 5 else "")
+                quoi = ("d'" if normaliser(noms)[:1] in tuple("aeiouyh") else "de ") + noms
+            elif action == "lu" and not numeros and not restants and contient(phrase, ["tout", "tous", "toutes"]):
+                quoi = "non lus, dans toutes tes boîtes"
+            elif action == "corbeille" and not numeros and not restants:
+                self.voix.parler("Je ne mets jamais toute une boîte à la corbeille. Dis « mes expéditeurs », "
+                                 "puis « corbeille 3 » pour un expéditeur précis.")
+                return
+            elif not groupes:
+                self.voix.parler("Dis d'abord « mes expéditeurs » : je te montre la liste numérotée, puis "
+                                 "« corbeille 3 » ou « marque comme lus le 3 ».")
+                return
+            else:
+                self.voix.parler(f"De quel expéditeur ? Donne son numéro dans la liste, entre 1 et {len(groupes)}.")
+                return
+        with console.status("[cyan]✉ Je cherche les mails concernés (sans rien toucher)…[/]", spinner="dots"):
+            plan, erreurs = aria_mail.preparer(action, adresses=adresses, cibles=cibles)
+        for erreur in erreurs:
+            console.print(Text("⚠ " + erreur, style="yellow"))
+        total = sum(len(v) for v in plan.values())
+        if not total:
+            self.voix.parler(f"Je ne trouve aucun mail {quoi} à {verbe}.")
+            return
+        detail = ", ".join(f"{len(v)} sur {nom}" for nom, v in plan.items())
+        apres = (" Ils resteront récupérables dans la corbeille de ta messagerie (environ 30 jours)."
+                 if action == "corbeille" else "")
+        self.voix.parler(f"Je vais {verbe} {total} mails {quoi} : {detail}.{apres}", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord, je ne touche à rien.")
+            return
+        with console.status(f"[cyan]✉ Je range {total} mails…[/]", spinner="dots"):
+            faits, erreurs = aria_mail.appliquer(action, plan)
+        for erreur in erreurs:
+            console.print(Text("⚠ " + erreur, style="yellow"))
+        n = sum(faits.values())
+        fait = "mis à la corbeille" if action == "corbeille" else "marqués comme lus"
+        if n == total:
+            self.voix.parler(f"C'est fait : {n} mails {fait}.", brut=True)
+        else:
+            self.voix.parler(f"{n} mails {fait} sur {total} prévus"
+                             + (" ; il y a eu un problème, voir le message en jaune." if erreurs else
+                                " ; les autres avaient changé entre-temps, je les ai laissés."), brut=True)
         self.sujet_courant = "mails"
 
     def cmd_desabonner(self, phrase: str) -> None:

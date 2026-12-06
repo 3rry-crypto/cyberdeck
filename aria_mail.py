@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-ARIA — le lecteur d'e-mails (aucun affichage ici). LECTURE SEULE.
+ARIA — le lecteur d'e-mails (aucun affichage ici).
 
-Les boîtes sont lues en IMAP, en mode « lecture seule » : ARIA ne marque rien comme lu,
-ne déplace rien, n'efface rien et n'envoie rien.
+Les boîtes sont lues en IMAP, en mode « lecture seule » : lire un mail ne le marque pas comme lu.
+Deux seules écritures existent, et ARIA ne les fait qu'après ta confirmation (voir « ranger ») :
+  - marquer des mails comme lus ;
+  - les mettre à la CORBEILLE (récupérables depuis ta messagerie, jamais effacés définitivement).
+ARIA n'envoie jamais de mail.
 
     Gmail   : imap.gmail.com      + un « mot de passe d'application » Google
     iCloud  : imap.mail.me.com    + un « mot de passe pour app » Apple
@@ -582,6 +585,162 @@ def tri_par_expediteur(comptes: list[dict] | None = None) -> tuple[int, list[dic
     for f in fils:
         f.join(300)
     return total, sorted(tous.values(), key=lambda g: g["nombre"], reverse=True), erreurs
+
+
+# ---------------------------------------------------------------- ranger (corbeille, marquer lu)
+# Les SEULES fonctions qui modifient une boîte. ARIA appelle d'abord preparer() (lecture seule),
+# annonce le nombre exact de mails et ne lance appliquer() qu'après ton « oui ».
+
+ACTIONS = ("lu", "corbeille")
+NOMS_CORBEILLE = ("trash", "corbeille", "deleted messages", "deleted items", "bin", "elements supprimes")
+PAQUET = 300
+
+
+def _adresses_par_uid(imap: imaplib.IMAP4, uids: list[bytes]) -> dict[bytes, str]:
+    """{uid: adresse de l'expéditeur, en minuscules} (en-têtes seulement, rien n'est marqué lu)."""
+    trouves = {}
+    for i in range(0, len(uids), PAQUET):
+        _, reponse = imap.uid("fetch", b",".join(uids[i:i + PAQUET]), "(UID BODY.PEEK[HEADER.FIELDS (FROM)])")
+        for partie in reponse or []:
+            if isinstance(partie, tuple):
+                uid = re.search(rb"UID (\d+)", partie[0])
+                if uid:
+                    entete = email.message_from_bytes(partie[1], policy=policy.default).get("From", "")
+                    trouves[uid.group(1)] = parseaddr(str(entete))[1].lower()
+    return trouves
+
+
+def _dossier_corbeille(imap: imaplib.IMAP4) -> str:
+    """Le nom IMAP de la corbeille : le dossier marqué \\Trash, sinon un nom connu."""
+    _, lignes = imap.list()
+    noms = []
+    for ligne in lignes or []:
+        if not isinstance(ligne, bytes):
+            continue
+        m = re.match(r'\((?P<drapeaux>[^)]*)\) (?:"[^"]*"|NIL) (?P<nom>.+)$', ligne.decode("utf-8", "replace"))
+        if not m:
+            continue
+        nom = m.group("nom").strip()
+        if "\\trash" in m.group("drapeaux").lower():
+            return nom
+        noms.append(nom)
+    for nom in noms:
+        if normaliser(nom.strip('"').split("/")[-1]) in NOMS_CORBEILLE:
+            return nom
+    raise ErreurMail("je ne trouve pas sa corbeille")
+
+
+def _guillemets(nom: str) -> str:
+    return nom if nom.startswith('"') or " " not in nom else '"' + nom.replace('"', '\\"') + '"'
+
+
+def preparer(action: str, adresses: set[str] | None = None, comptes: list[dict] | None = None,
+             cibles: dict[str, dict[str, str]] | None = None) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Ce qu'il FAUDRAIT faire, sans rien modifier -> (plan {compte: {uid: adresse}}, erreurs).
+    - adresses : les mails de ces expéditeurs (adresse exacte). « lu » : seulement les non-lus ;
+      « corbeille » : tous ceux de la boîte de réception.
+    - adresses None et cibles None : tous les non-lus (pour « lu » seulement).
+    - cibles : des mails précis, déjà relevés ({compte: {uid: adresse}}), par ex. les mails suspects."""
+    if action not in ACTIONS:
+        raise ValueError(action)
+    if action == "corbeille" and adresses is None and cibles is None:
+        raise ErreurMail("je ne mets jamais toute une boîte à la corbeille")
+    comptes = charger_comptes() if comptes is None else comptes
+    plan, erreurs, verrou = {}, [], threading.Lock()
+
+    def un(compte):
+        if cibles is not None and compte["nom"] not in cibles:
+            return
+        try:
+            imap = connexion(compte)
+        except (ErreurMail, socket.timeout, OSError) as e:
+            with verrou:
+                erreurs.append(str(e))
+            return
+        try:
+            imap.select("INBOX", readonly=True)
+            if cibles is not None:
+                voulus = cibles[compte["nom"]]
+                vus = _adresses_par_uid(imap, [u.encode() for u in voulus])
+                choisis = {u.decode(): a for u, a in vus.items() if voulus.get(u.decode()) == a}
+            elif adresses is None:
+                _, donnees = imap.uid("search", None, "UNSEEN")
+                choisis = {u.decode(): "" for u in (donnees[0] or b"").split()}
+            else:
+                candidats = set()
+                for adresse in adresses:
+                    critere = (["UNSEEN"] if action == "lu" else []) + ["FROM", '"' + adresse.replace('"', "") + '"']
+                    _, donnees = imap.uid("search", None, *critere)
+                    candidats.update((donnees[0] or b"").split())
+                vus = _adresses_par_uid(imap, sorted(candidats, key=int))
+                choisis = {u.decode(): a for u, a in vus.items() if a in adresses}   # adresse exacte
+            if choisis:
+                with verrou:
+                    plan[compte["nom"]] = choisis
+        except (OSError, imaplib.IMAP4.error) as e:
+            with verrou:
+                erreurs.append(f"{compte['nom']} : {e}")
+        finally:
+            _fermer(imap)
+
+    fils = [threading.Thread(target=un, args=(c,), daemon=True) for c in comptes if c.get("actif", True)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join(300)
+    return plan, erreurs
+
+
+def appliquer(action: str, plan: dict[str, dict[str, str]],
+              comptes: list[dict] | None = None) -> tuple[dict[str, int], list[str]]:
+    """Fait ce que preparer() a trouvé, et rien de plus -> ({compte: nombre traité}, erreurs).
+    Juste avant d'agir, l'expéditeur de chaque mail est relu : un mail qui ne correspond plus est laissé."""
+    if action not in ACTIONS:
+        raise ValueError(action)
+    comptes = {c["nom"]: c for c in (charger_comptes() if comptes is None else comptes)}
+    faits, erreurs = {}, []
+    for nom, voulus in plan.items():
+        compte = comptes.get(nom)
+        if not compte or not voulus:
+            continue
+        try:
+            imap = connexion(compte)
+        except (ErreurMail, socket.timeout, OSError) as e:
+            erreurs.append(str(e))
+            continue
+        n = 0
+        try:
+            imap.select("INBOX")                                 # lecture-écriture, ici seulement
+            vus = _adresses_par_uid(imap, [u.encode() for u in voulus])
+            uids = [u for u, a in vus.items() if not voulus[u.decode()] or voulus[u.decode()] == a]
+            capacites = b""
+            if action == "corbeille":
+                corbeille = _guillemets(_dossier_corbeille(imap))
+                _, capa = imap.capability()
+                capacites = b" ".join(capa or []).upper()
+                if b"MOVE" not in capacites and b"UIDPLUS" not in capacites:
+                    raise ErreurMail("ce serveur ne sait pas déplacer des mails sans risque")
+            for i in range(0, len(uids), PAQUET):
+                lot = b",".join(uids[i:i + PAQUET])
+                if action == "lu":
+                    statut, _ = imap.uid("store", lot, "+FLAGS.SILENT", r"(\Seen)")
+                elif b"MOVE" in capacites:
+                    statut, _ = imap.uid("move", lot, corbeille)
+                else:   # copie dans la corbeille, puis retrait de CES mails seulement (UID EXPUNGE)
+                    statut, _ = imap.uid("copy", lot, corbeille)
+                    if statut == "OK":
+                        imap.uid("store", lot, "+FLAGS.SILENT", r"(\Deleted)")
+                        statut, _ = imap.uid("expunge", lot)
+                if statut != "OK":
+                    raise ErreurMail(f"le serveur a refusé ({statut})")
+                n += len(uids[i:i + PAQUET])
+            faits[nom] = n
+        except (OSError, imaplib.IMAP4.error, ErreurMail) as e:
+            erreurs.append(f"{nom} : {e}")
+            faits[nom] = n
+        finally:
+            _fermer(imap)
+    return faits, erreurs
 
 
 # ---------------------------------------------------------------- offres d'emploi
