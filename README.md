@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20.2** : interface Qt : visage en haut de sa colonne, halo qui s'illumine avec la voix (cyan), pulse quand ARIA réfléchit (magenta) et respire au repos ; onde de voix et état (veille, réfléchit, écrit, parle) sous le nom.
 - **v0.20.1** : modèle par défaut `gemma3:4b` (Google) au lieu de `llama3.2:3b` : meilleur français, réponses plus sensées (~8,5 tokens/s sur le deck contre ~11). Pour revenir en arrière : `"modele": "llama3.2:3b"` dans `config.json`.
 - **v0.20** : interface graphique Qt (`aria_qt.py`) avec visage animé synchronisé sur la voix, veille dans la barre des tâches, `demarrage.sh --qt`.
 - **v0.19** : vocabulaire de l'écoute (mots anglais, applis, « apprends le mot … ») avec correction, sites web et recherches YouTube / Google.

@@ -26,6 +26,7 @@ import subprocess
 import shutil
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 try:
@@ -270,13 +271,16 @@ class AriaQt(aria.Aria):
 # --------------------------------------------------------------------------
 
 class Visage(QWidget):
-    """Portrait animé : la bouche suit la voix (ou l'écriture), les yeux clignent,
-    un halo pulse quand ARIA réfléchit. Lignes de balayage façon écran de deck."""
+    """Portrait animé, en haut de la colonne : la bouche suit la voix (ou l'écriture), les yeux
+    clignent. Le halo respire au repos, s'illumine en cyan avec la voix et pulse en magenta quand
+    ARIA réfléchit. Dessous : le nom, une onde de voix et l'état (veille, réfléchit, écrit, parle)."""
+
+    HISTORIQUE = 48   # barres de l'onde
 
     def __init__(self, fenetre: "FenetreAria"):
         super().__init__()
         self.f = fenetre
-        self.setMinimumSize(260, 260)
+        self.setMinimumSize(260, 380)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.images = {}
         for nom in ("bouche_0", "bouche_1", "bouche_2", "bouche_3", "cligne"):
@@ -285,30 +289,43 @@ class Visage(QWidget):
                 self.images[nom] = QPixmap(str(chemin))
         self._cache: dict[tuple, QPixmap] = {}
         self.image = "bouche_0"
+        self.niveau = 0.0          # volume de la voix, lissé (0 à 1)
+        self.onde = deque([0.0] * self.HISTORIQUE, maxlen=self.HISTORIQUE)
         self.prochain_cligne = time.time() + random.uniform(2.5, 5.5)
         self.fin_cligne = 0.0
         self.minuterie = QTimer(self)
         self.minuterie.timeout.connect(self.animer)
         self.minuterie.start(33)
 
-    def niveau_bouche(self, maintenant: float) -> int:
+    def parle(self) -> bool:
         parole = getattr(self.f.moteur, "parole", None)
-        if parole is not None and hasattr(parole, "niveau") and parole.parle():
-            v = parole.niveau()
-            return 0 if v < 0.06 else 1 if v < 0.2 else 2 if v < 0.42 else 3
-        if self.f.ecrit:   # pas de voix : la bouche bouge pendant l'écriture
-            return (0, 2, 1, 3, 1, 0, 2, 1)[int(maintenant * 9) % 8]
-        return 0
+        return parole is not None and hasattr(parole, "niveau") and parole.parle()
+
+    def volume(self, maintenant: float) -> float:
+        if self.parle():
+            return self.f.moteur.parole.niveau()
+        if self.f.ecrit:   # pas de voix : petit mouvement pendant l'écriture
+            return 0.15 + 0.2 * abs(math.sin(maintenant * 11)) * random.random()
+        return 0.0
 
     def animer(self) -> None:
         maintenant = time.time()
+        brut = self.volume(maintenant)
+        self.niveau += (brut - self.niveau) * (0.6 if brut > self.niveau else 0.25)
+        self.onde.append(brut)
         if maintenant >= self.prochain_cligne:
             self.fin_cligne = maintenant + 0.13
             self.prochain_cligne = maintenant + random.uniform(2.5, 6.0)
-        image = "cligne" if maintenant < self.fin_cligne else f"bouche_{self.niveau_bouche(maintenant)}"
-        if image != self.image or self.f.reflechit or self.f.ecrit:
-            self.image = image
-            self.update()
+        if maintenant < self.fin_cligne:
+            self.image = "cligne"
+        elif self.parle():
+            v = self.f.moteur.parole.niveau()
+            self.image = f"bouche_{0 if v < 0.06 else 1 if v < 0.2 else 2 if v < 0.42 else 3}"
+        elif self.f.ecrit:
+            self.image = f"bouche_{(0, 2, 1, 3, 1, 0, 2, 1)[int(maintenant * 9) % 8]}"
+        else:
+            self.image = "bouche_0"
+        self.update()   # 30 images/s : halo et onde bougent en continu
 
     def _pixmap(self, nom: str, taille: int) -> QPixmap | None:
         source = self.images.get(nom) or self.images.get("bouche_0")
@@ -326,20 +343,29 @@ class Visage(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         w, h = self.width(), self.height()
-        cote = min(w, h) - 16
-        x0, y0 = (w - cote) / 2, (h - cote) / 2
+        cote = max(120, min(w - 40, h - 150))
+        x0, y0 = (w - cote) / 2, 14.0
+        cx, cy = w / 2, y0 + cote / 2
         t = time.time()
 
-        # halo : cyan au repos, magenta qui pulse quand ARIA réfléchit
-        couleur = QColor(MAGENTA if self.f.reflechit else CYAN)
-        force = 0.35 + 0.25 * math.sin(t * 5) if self.f.reflechit else 0.22
-        halo = QRadialGradient(w / 2, h / 2, cote * 0.62)
-        c1 = QColor(couleur); c1.setAlphaF(force)
+        # --- halo -------------------------------------------------------------
+        if self.f.reflechit:
+            couleur, force = QColor(MAGENTA), 0.35 + 0.25 * math.sin(t * 5)
+            rayon = cote * (0.74 + 0.04 * math.sin(t * 5))
+        elif self.niveau > 0.02:
+            couleur, force = QColor(CYAN), 0.24 + 0.32 * min(1.0, self.niveau * 1.6)
+            rayon = cote * (0.72 + 0.12 * min(1.0, self.niveau * 1.6))
+        else:   # repos : respiration lente
+            couleur, force = QColor(CYAN), 0.16 + 0.07 * math.sin(t * 1.3)
+            rayon = cote * 0.72
+        halo = QRadialGradient(cx, cy, rayon)
+        c1 = QColor(couleur); c1.setAlphaF(max(0.0, min(1.0, force)))
         c2 = QColor(couleur); c2.setAlphaF(0.0)
-        halo.setColorAt(0.55, c1)
+        halo.setColorAt(0.5, c1)
         halo.setColorAt(1.0, c2)
-        p.fillRect(self.rect(), halo)
+        p.fillRect(QRectF(0, max(0, cy - rayon), w, rayon * 2), halo)
 
+        # --- portrait ---------------------------------------------------------
         pix = self._pixmap(self.image, int(cote))
         if pix is not None:
             p.drawPixmap(int(x0 + (cote - pix.width()) / 2), int(y0 + (cote - pix.height()) / 2), pix)
@@ -357,19 +383,58 @@ class Visage(QWidget):
         p.setPen(QColor(0, 0, 0, 34))
         for y in range(int(y0), int(y0 + cote), 3):
             p.drawLine(int(x0), y, int(x0 + cote), y)
-        barre = y0 + (t * 0.25 % 1.0) * cote
         cb = QColor(CYAN); cb.setAlpha(28)
-        p.fillRect(QRectF(x0, barre, cote, 6), cb)
+        p.fillRect(QRectF(x0, y0 + (t * 0.25 % 1.0) * cote, cote, 6), cb)
 
-        # cadre et coins
-        p.setPen(QPen(QColor(CYAN), 1.5))
+        # cadre (couleur du halo) et coins
+        cadre = QColor(couleur); cadre.setAlphaF(0.6 + 0.4 * min(1.0, max(0.0, force)))
+        p.setPen(QPen(cadre, 1.5))
         p.drawRect(QRectF(x0, y0, cote, cote))
         p.setPen(QPen(QColor("#e8fbff"), 2))
         n = 16
-        for cx, cy, sx, sy in ((x0, y0, 1, 1), (x0 + cote, y0, -1, 1), (x0, y0 + cote, 1, -1),
+        for ax, ay, sx, sy in ((x0, y0, 1, 1), (x0 + cote, y0, -1, 1), (x0, y0 + cote, 1, -1),
                                (x0 + cote, y0 + cote, -1, -1)):
-            p.drawLine(int(cx), int(cy), int(cx + sx * n), int(cy))
-            p.drawLine(int(cx), int(cy), int(cx), int(cy + sy * n))
+            p.drawLine(int(ax), int(ay), int(ax + sx * n), int(ay))
+            p.drawLine(int(ax), int(ay), int(ax), int(ay + sy * n))
+
+        # --- nom --------------------------------------------------------------
+        y = y0 + cote + 12
+        police = QFont("DejaVu Sans", 18, QFont.Bold)
+        police.setLetterSpacing(QFont.AbsoluteSpacing, 7)
+        p.setFont(police)
+        p.setPen(QColor(CYAN))
+        p.drawText(QRectF(0, y, w, 32), Qt.AlignCenter, self.f.moteur.config["nom_ia"].upper())
+
+        # --- onde de voix : barres en miroir --------------------------------
+        y += 44
+        haut = 44
+        largeur_onde = cote
+        pas = largeur_onde / self.HISTORIQUE
+        milieu = y + haut / 2
+        teinte = QColor(MAGENTA if self.f.reflechit else CYAN)
+        for i, v in enumerate(self.onde):
+            if self.f.reflechit:   # réflexion : vague lente
+                v = 0.12 + 0.1 * math.sin(t * 4 + i * 0.35)
+            amplitude = max(1.5, min(1.0, v * 1.8) * haut / 2)
+            c = QColor(teinte); c.setAlphaF(0.25 + 0.75 * (i / self.HISTORIQUE))   # le plus récent à droite
+            p.fillRect(QRectF(x0 + i * pas + 1, milieu - amplitude, max(1.0, pas - 2), amplitude * 2), c)
+        ligne = QColor(teinte); ligne.setAlpha(60)
+        p.setPen(QPen(ligne, 1))
+        p.drawLine(int(x0), int(milieu), int(x0 + largeur_onde), int(milieu))
+
+        # --- état -------------------------------------------------------------
+        y += haut + 8
+        if self.f.reflechit:
+            etat, c = "◆ RÉFLÉCHIT", MAGENTA
+        elif self.parle():
+            etat, c = "◆ PARLE", CYAN
+        elif self.f.ecrit:
+            etat, c = "◆ ÉCRIT", CYAN
+        else:
+            etat, c = "◇ EN VEILLE", "#5f7f8f"
+        p.setFont(QFont("DejaVu Sans Mono", 10, QFont.Bold))
+        p.setPen(QColor(c))
+        p.drawText(QRectF(0, y, w, 20), Qt.AlignCenter, etat)
         p.end()
 
 
@@ -504,9 +569,6 @@ class FenetreAria(QMainWindow):
         gauche = QVBoxLayout()
         self.visage = Visage(self)
         gauche.addWidget(self.visage, 1)
-        nom_label = QLabel(nom.upper(), objectName="nom")
-        nom_label.setAlignment(Qt.AlignCenter)
-        gauche.addWidget(nom_label)
         boite_gauche = QWidget()
         boite_gauche.setLayout(gauche)
         boite_gauche.setFixedWidth(360)
