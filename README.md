@@ -447,6 +447,15 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.43** : curiosité plus variée. Les thèmes tournent (jamais celui de la dernière fois, d'abord les
+  moins explorés), en alternance avec ses souvenirs ; un souvenir proche des dernières recherches est
+  écarté. Elle vise un aspect précis (technique, outil, projet…) au lieu des « dernières nouveautés ».
+  Une requête qui s'éloigne du sujet ou qui ressemble à une ancienne (mots comme « innovations, 2026 »
+  ignorés) est refusée. Elle ne relit jamais une page déjà utilisée, passe les pages d'accueil en dernier
+  et saute les pages qui ne parlent pas de la recherche (pub, agence…). Les outils publics (Docker,
+  SearXNG…) ne sont plus retirés des requêtes ; `curiosite.mots_prives` dans config.json liste les noms
+  qui ne doivent jamais partir (Mana World, Écho…).
+
 - **v0.42** : curiosité (`aria_curiosite.py`). Quand tu ne lui parles plus depuis 10 minutes (entre 9 h et
   23 h, branchée ou batterie au-dessus de 40 %, 3 fois par jour au plus), elle choisit un de tes centres
   d'intérêt ou un de ses souvenirs, cherche sur le web, lit une page et note ce qu'elle a appris. À ta
