@@ -441,6 +441,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.36** : liens cliquables dans la fenêtre Qt (et dans Konsole) : sources [1] [2] sous les réponses
+  web et les comparatifs, titres des résultats, actualités, vidéos, pages surveillées, journal du web,
+  et toute adresse http(s) écrite en clair. Ils s'ouvrent dans ton navigateur.
+
 - **v0.35** : vidéos YouTube. Un lien YouTube collé (« résume <lien> », ou une question avec le lien)
   est résumé d'après ses sous-titres : écrits en français ou en anglais, sinon la transcription
   automatique. `yt-dlp` (paquet Ubuntu) lit seulement la fiche de la vidéo ; les sous-titres passent

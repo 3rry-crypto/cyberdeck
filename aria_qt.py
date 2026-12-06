@@ -18,6 +18,7 @@ Fermer la fenêtre la met en veille dans la barre des tâches ; Ctrl+Q (ou « qu
 """
 
 import html
+import re
 import io
 import math
 import queue
@@ -85,6 +86,9 @@ def _melanger(a: str, b: str, t: float) -> str:
                   round(ca.blue() + (cb.blue() - ca.blue()) * t)).name()
 
 
+_ADRESSE = re.compile(r"https?://[^\s<>\"']+[^\s<>\"'.,;:!?)»]")
+
+
 def vers_html(objet, largeur: int | None = None) -> str:
     """Texte rich, chaîne avec balises [cyan]…[/] ou tableau -> HTML pour Qt."""
     if isinstance(objet, str):
@@ -99,6 +103,9 @@ def vers_html(objet, largeur: int | None = None) -> str:
                 continue
             texte = html.escape(seg.text)
             st = seg.style
+            lien = st.link if st is not None and st.link and re.match(r"https?://", st.link) else None
+            if not lien:                       # une adresse écrite en clair devient cliquable aussi
+                texte = _ADRESSE.sub(lambda m: f'<a href="{m.group(0)}" style="color:{CYAN}">{m.group(0)}</a>', texte)
             if st is None:
                 morceaux.append(texte)
                 continue
@@ -113,9 +120,12 @@ def vers_html(objet, largeur: int | None = None) -> str:
                 css.append("font-weight:bold")
             if st.italic:
                 css.append("font-style:italic")
-            if st.underline:
+            if st.underline or lien:
                 css.append("text-decoration:underline")
-            morceaux.append(f'<span style="{";".join(css)}">{texte}</span>')
+            if lien:                           # [link=https://…] de rich : s'ouvre dans le navigateur
+                morceaux.append(f'<a href="{html.escape(lien, quote=True)}" style="{";".join(css)}">{texte}</a>')
+            else:
+                morceaux.append(f'<span style="{";".join(css)}">{texte}</span>')
         morceaux_lignes.append("".join(morceaux).rstrip())
     return "<br>".join(morceaux_lignes)
 

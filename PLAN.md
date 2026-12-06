@@ -79,7 +79,12 @@ PAS changer.
    - **Comparer** (v0.34) : « compare le Steam Deck et la ROG Ally » (2 recherches, tableau, verdict,
      ~ 2 min) ;
    - **Résumé de vidéo YouTube** (v0.35) par ses sous-titres (yt-dlp lit seulement la fiche de la vidéo).
-6. **Liens cliquables** dans la fenêtre Qt : les sources [1] [2] s'ouvrent dans ton navigateur.
+6. ✅ **FAIT (v0.36)** — **Liens cliquables** dans la fenêtre Qt (et dans Konsole) : sources [1] [2]
+   d'une recherche ou d'un comparatif, titres des résultats, des actualités, des vidéos, des pages
+   surveillées et du journal du web, adresses écrites en clair. Seules les adresses http(s) sont
+   cliquables ; elles s'ouvrent dans ton navigateur.
+
+**Le plan web est terminé (étapes 1 à 6).**
 
 Ce qui reste interdit, à toutes les étapes : remplir un formulaire, se connecter, acheter, publier,
 télécharger un programme.

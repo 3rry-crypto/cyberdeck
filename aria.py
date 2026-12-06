@@ -35,6 +35,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.progress_bar import ProgressBar
 from rich.table import Table
+from rich.style import Style
 from rich.text import Text
 
 # Le cerveau partagé : mémoire, capteurs, Ollama… (voir aria_core.py)
@@ -2003,7 +2004,9 @@ class Aria:
         t.add_column("n°", justify="right")
         t.add_column("Source")
         for i, r in enumerate(resultats, 1):
-            t.add_row(f"[{i}]", Text(f"{r['titre']}\n{r['url']}", style="" if i <= 3 else "dim"))
+            cellule = self.lien(r["titre"], r["url"], "bold" if i <= 3 else "dim")
+            cellule.append(f"\n{aria_web.domaine(r['url'])}", style="dim")
+            t.add_row(f"[{i}]", cellule)
         console.print(t)
         if not self.cerveau_pret:
             self.voix.parler(f"D'après {aria_web.domaine(resultats[0]['url'])} : {resultats[0]['extrait']}", brut=True)
@@ -2023,6 +2026,25 @@ class Aria:
             self.voix.parler(f"Je n'ai pas pu résumer ({e}). Premier résultat : {resultats[0]['extrait']}", brut=True)
             return
         self.voix.parler(reponse or resultats[0]["extrait"], brut=True)
+        console.print(self.ligne_sources([r for r, _ in pages]))     # [1] [2] [3] cliquables
+
+    @staticmethod
+    def lien(texte: str, url: str, style: str = "") -> Text:
+        """Un texte cliquable : dans la fenêtre Qt (et dans Konsole) il ouvre l'adresse dans le navigateur."""
+        t = Text(texte, style=style)
+        if re.match(r"https?://", url or ""):
+            t.stylize(Style(link=url))
+        return t
+
+    def ligne_sources(self, resultats: list[dict]) -> Text:
+        """« Sources : [1] lemonde.fr · [2] … » avec chaque source cliquable."""
+        ligne = Text()
+        ligne.append("Sources : ", style="dim")
+        for i, r in enumerate(resultats, 1):
+            if i > 1:
+                ligne.append(" · ", style="dim")
+            ligne.append_text(self.lien(f"[{i}] {aria_web.domaine(r['url'])}", r["url"], "cyan"))
+        return ligne
 
     def _lire_sans_erreur(self, url: str) -> dict | None:
         try:
@@ -2123,8 +2145,11 @@ class Aria:
             self.voix.parler(f"Je n'ai pas pu lire cette vidéo : {e}.", style="yellow", brut=True)
             return
         minutes = round(video["duree"] / 60) if video["duree"] else 0
-        console.print(Text(f"🎬 {video['titre']} — {video['chaine']}"
-                           + (f" · {minutes} min" if minutes else "") + f" · {video['piste']}", style="dim"))
+        entete = Text("🎬 ", style="dim")
+        entete.append_text(self.lien(video["titre"], video["url"], "cyan"))
+        entete.append(f" — {video['chaine']}" + (f" · {minutes} min" if minutes else "") + f" · {video['piste']}",
+                      style="dim")
+        console.print(entete)
         demande = re.sub(r"https?://\S+", "", original).strip(" :,-")
         if not self.cerveau_pret:
             self.voix.parler("Début de la vidéo : " + aria_web.premieres_phrases(video["texte"], 3), brut=True)
@@ -2246,10 +2271,9 @@ class Aria:
             for c in lignes:
                 t.add_row(*c)
             console.print(t)
-        console.print(Text("Sources : " + " · ".join(f"[{i}] {aria_web.domaine(r['url'])}"
-                                                      for i, r in enumerate(sources, 1))
-                           + "\nTableau fait par mon modèle local d'après ces pages : il peut se tromper, "
-                             "vérifie les chiffres qui comptent (prix surtout).", style="dim"))
+        console.print(self.ligne_sources(sources))
+        console.print(Text("Tableau fait par mon modèle local d'après ces pages : il peut se tromper, "
+                           "vérifie les chiffres qui comptent (prix surtout).", style="dim"))
         if verdict and len(lignes) >= 2:
             self.voix.parler(verdict, brut=True)
 
@@ -2327,7 +2351,9 @@ class Aria:
                     quoi = "changements"
                 if e.get("echecs", 0) >= 3:
                     quoi += " [red](illisible)[/]"
-                t.add_row(str(e["id"]), f"{e['titre']}\n[dim]{aria_web.domaine(e['url'])}[/]", quoi,
+                page = self.lien(e["titre"], e["url"], "bold")
+                page.append(f"\n{aria_web.domaine(e['url'])}", style="dim")
+                t.add_row(str(e["id"]), page, quoi,
                           court(e.get("verifie")), court(e.get("change")))
             console.print(t)
             self.voix.parler(f"Je surveille {len(liste)} page{'s' if len(liste) > 1 else ''}, relue"
@@ -2542,7 +2568,8 @@ class Aria:
             res = e.get("resultat", "")
             couleur = "green" if res == "lu" else "yellow" if res.startswith("refus") else "red"
             t.add_row(e["quand"].strftime("%d/%m %H:%M" if plusieurs_jours else "%H:%M"),
-                      e.get("adresse", "") if e.get("type") == "recherche" else e.get("site", ""),
+                      Text(e.get("adresse", "")) if e.get("type") == "recherche"
+                      else self.lien(e.get("site", ""), e.get("adresse", "")),       # le site lu : cliquable
                       (e.get("pourquoi") or "—")[:60], f"[{couleur}]{res}[/]")
         console.print(t)
         lues = [e for e in pages if e.get("resultat") == "lu"]
@@ -2582,7 +2609,7 @@ class Aria:
         for nom, titres in sources.items():
             t.add_row(Text(nom, style="bold cyan"), "")
             for a in titres:
-                t.add_row("  •", Text(a["titre"]))
+                t.add_row("  •", self.lien(a["titre"], a.get("lien", "")))       # cliquable : l'article
         console.print(Panel(t, title="📰 Actualités", border_style="cyan", expand=False))
         dits = [f"{nom} : {titres[0]['titre'].rstrip(' .')}" for nom, titres in sources.items() if titres]
         self.voix.parler("Les titres. " + ". ".join(dits) + ". Le reste est à l'écran ; colle-moi un lien "
