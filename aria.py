@@ -1022,6 +1022,7 @@ class Aria:
         for erreur in erreurs:
             console.print(Text("⚠ " + erreur, style="yellow"))
         self.derniers_mails = mails
+        self.derniere_liste = "mails"      # « le 3 » désigne alors un mail de cette liste
         self.mail_courant = 0
         self.page_mails = 0
         self.moment_mails = time.time()
@@ -1149,6 +1150,7 @@ class Aria:
                                  "que j'ai relevés.", brut=True)
                 return
             self.derniers_mails = trouves
+            self.derniere_liste = "mails"
             self.mail_courant = 0
             self.afficher_page_mails(0)
             n = len(trouves)
@@ -1381,6 +1383,7 @@ class Aria:
                              "Je n'ai pu ouvrir aucune boîte mail.")
             return
         self.expediteurs = groupes[:30]
+        self.derniere_liste = "expediteurs"   # « le 3 » désigne alors un expéditeur
         t = Table(border_style="cyan", title=f"✉ {total} non-lus, par expéditeur",
                   caption="« corbeille N » · « marque comme lus le N » · « désabonne-moi du N » · "
                           "« que ceux de … » pour les voir · je demande toujours avant de modifier ta boîte")
@@ -1408,10 +1411,91 @@ class Aria:
         self.sujet_courant = "mails"
 
     MOTS_CORBEILLE = ("corbeille", "jette", "supprime", "efface")
+    MOTS_LU = ("marque", "marquer", "marques", "lu", "lus")
+    MOTS_ARNAQUE = ("arnaque", "arnaques", "suspect", "suspects", "louche", "louches", "frauduleux")
     MOTS_SANS_SENS = {"mets", "met", "mettre", "a", "la", "le", "les", "l", "dans", "de", "d", "du", "des", "en",
                       "mail", "mails", "e", "message", "messages", "tous", "tout", "toutes", "ceux", "celui", "ces",
                       "mes", "comme", "lu", "lus", "marque", "marquer", "marques", "corbeille", "jette", "supprime",
-                      "efface", "moi", "stp", "s", "il", "te", "plait", "aria", "ma", "boite", "et", "numero", "n"}
+                      "efface", "moi", "stp", "s", "il", "te", "plait", "aria", "ma", "boite", "et", "numero", "n",
+                      "autres", "reste", "puis", "aussi", "ensuite", "enfin", "y"}
+
+    def _etapes_ranger(self, mots: list[str]) -> list[dict]:
+        """Découpe une phrase en étapes : « marque comme lus le 1 2 efface le 5 6 et marque comme lus les autres »
+        -> [lu : 1 2] [corbeille : 5 6] [lu : les autres]. Un numéro va à l'action qui le précède ;
+        avant toute action (« mets le 3 à la corbeille »), à la première action de la phrase."""
+        def action_de(m):
+            return "corbeille" if m in self.MOTS_CORBEILLE else "lu" if m in self.MOTS_LU else None
+        etapes, courante = [], None
+        for m in mots:
+            a = action_de(m)
+            if a and (courante is None or courante["action"] != a):
+                courante = {"action": a, "mots": []}
+                etapes.append(courante)
+            elif not a:
+                if courante is None:                   # mots avant la 1re action : rangés plus bas
+                    etapes.append(courante := {"action": None, "mots": []})
+                courante["mots"].append(m)
+        if etapes and etapes[0]["action"] is None:     # « mets le 3 à la corbeille »
+            if len(etapes) == 1:
+                return []
+            etapes[1]["mots"] = etapes[0]["mots"] + etapes[1]["mots"]
+            etapes.pop(0)
+        for e in etapes:
+            e["numeros"] = [int(m) for m in e["mots"] if m.isdigit()]
+            e["noms"] = [m for m in e["mots"] if m not in self.MOTS_SANS_SENS and not m.isdigit()
+                         and m not in self.ORDINAUX and m not in self.MOTS_ARNAQUE and len(m) > 1]
+            e["reste"] = any(m in ("autres", "reste") for m in e["mots"])
+            e["tout"] = any(m in ("tout", "tous", "toutes") for m in e["mots"])
+            e["arnaques"] = any(m in self.MOTS_ARNAQUE for m in e["mots"])
+        if len(etapes) == 1 and not etapes[0]["numeros"]:
+            n = self.numero_dans(" ".join(etapes[0]["mots"]))   # « marque comme lu le premier »
+            if n:
+                etapes[0]["numeros"] = [n]
+        return etapes
+
+    def _cible_ranger(self, e: dict) -> dict | str:
+        """Une étape -> ce qu'elle vise ({adresses|cibles|tout, quoi}), ou un message si c'est flou."""
+        groupes = getattr(self, "expediteurs", None) or []
+        liste = getattr(self, "derniere_liste", "expediteurs" if groupes else "mails")
+        if e["arnaques"]:
+            return {"arnaques": True, "quoi": "suspects (marqués ⚠)"}
+        if e["numeros"]:
+            if liste == "mails":
+                hors = [n for n in e["numeros"] if not 1 <= n <= len(self.derniers_mails)]
+                if hors:
+                    return f"La liste des mails n'a que {len(self.derniers_mails)} mails (pas de n° {hors[0]})."
+                choisis = [self.derniers_mails[n - 1] for n in e["numeros"]]
+                cibles = {}
+                for m in choisis:
+                    if m.get("adresse"):
+                        cibles.setdefault(m["compte"], {})[m["uid"]] = m["adresse"].lower()
+                noms = ", ".join(dict.fromkeys(m["de"] for m in choisis))
+                return {"cibles": cibles, "quoi": f"(n° {', '.join(map(str, e['numeros']))} de « mes mails » : {noms})"}
+            hors = [n for n in e["numeros"] if not 1 <= n <= len(groupes)]
+            if not groupes:
+                return "Dis d'abord « mes expéditeurs » ou « mes mails » : je te montre une liste numérotée."
+            if hors:
+                return f"La liste des expéditeurs va de 1 à {len(groupes)} (pas de n° {hors[0]})."
+            choisis = [groupes[n - 1] for n in e["numeros"] if groupes[n - 1].get("adresse")]
+        elif e["noms"]:
+            choisis = [g for g in groupes if g.get("adresse") and all(
+                r in normaliser(f"{g['de']} {g['adresse'].replace('@', ' ').replace('.', ' ')}").split()
+                for r in e["noms"])]
+            if not choisis:
+                return (f"Je ne trouve pas « {' '.join(e['noms'])} » dans la liste des expéditeurs. "
+                        "Dis « mes expéditeurs », puis donne son numéro.")
+        elif e["reste"] or e["tout"]:
+            if e["action"] == "corbeille":
+                return ("Je ne mets jamais toute une boîte à la corbeille. Dis « mes expéditeurs », "
+                        "puis « corbeille 3 » pour un expéditeur précis.")
+            return {"tout": True, "quoi": "non lus restants, dans toutes tes boîtes" if e["reste"]
+                    else "non lus, dans toutes tes boîtes"}
+        else:
+            return ("De quels mails ? Donne un numéro de la dernière liste (« corbeille 3 »), "
+                    "ou dis « marque tout comme lu ».")
+        noms = ", ".join(g["de"] for g in choisis[:5]) + ("…" if len(choisis) > 5 else "")
+        return {"adresses": {g["adresse"].lower() for g in choisis},
+                "quoi": ("d'" if normaliser(noms)[:1] in tuple("aeiouyh") else "de ") + noms}
 
     def cmd_ranger(self, phrase: str) -> None:
         """« corbeille 3 », « marque comme lus les mails d'Amazon », « mets les arnaques à la corbeille »,
@@ -1420,76 +1504,92 @@ class Aria:
         if not aria_mail.charger_comptes():
             self.voix.parler("Je n'ai encore aucune boîte mail. Dis « configure mes mails » pour en ajouter une.")
             return
-        mots = phrase.split()
-        action = "corbeille" if any(m in mots for m in self.MOTS_CORBEILLE) else "lu"
-        verbe = "mettre à la corbeille" if action == "corbeille" else "marquer comme lus"
-        groupes = getattr(self, "expediteurs", None) or []
-        adresses = cibles = None
-        if contient(phrase, ["arnaque", "arnaques", "suspect", "suspects", "louche", "louches", "frauduleux"]):
-            with console.status("[cyan]✉ Je relève les mails suspects…[/]", spinner="dots"):
-                mails, _, erreurs, _ = aria_mail.tous_les_non_lus()
-            cibles = {}
-            for m in mails:
-                if aria_mail.est_suspect(m) and m.get("adresse"):
-                    cibles.setdefault(m["compte"], {})[m["uid"]] = m["adresse"].lower()
-            if not cibles:
-                self.voix.parler("Je ne vois aucun mail suspect parmi tes non-lus récents.")
-                return
-            quoi = "suspects (marqués ⚠)"
-        else:
-            numeros = [int(m) for m in mots if m.isdigit()] or ([self.numero_dans(phrase)] if self.numero_dans(phrase) else [])
-            choisis = [groupes[n - 1] for n in numeros if 1 <= n <= len(groupes)]
-            restants = [m for m in mots if m not in self.MOTS_SANS_SENS and not m.isdigit()
-                        and m not in self.ORDINAUX and len(m) > 1]
-            if not choisis and restants and groupes:
-                choisis = [g for g in groupes
-                           if all(r in normaliser(f"{g['de']} {g['adresse'].replace('@', ' ').replace('.', ' ')}").split()
-                                  for r in restants)]
-            choisis = [g for g in choisis if g.get("adresse")]
-            if choisis:
-                adresses = {g["adresse"].lower() for g in choisis}
-                noms = ", ".join(g["de"] for g in choisis[:5]) + ("…" if len(choisis) > 5 else "")
-                quoi = ("d'" if normaliser(noms)[:1] in tuple("aeiouyh") else "de ") + noms
-            elif action == "lu" and not numeros and not restants and contient(phrase, ["tout", "tous", "toutes"]):
-                quoi = "non lus, dans toutes tes boîtes"
-            elif action == "corbeille" and not numeros and not restants:
-                self.voix.parler("Je ne mets jamais toute une boîte à la corbeille. Dis « mes expéditeurs », "
-                                 "puis « corbeille 3 » pour un expéditeur précis.")
-                return
-            elif not groupes:
-                self.voix.parler("Dis d'abord « mes expéditeurs » : je te montre la liste numérotée, puis "
-                                 "« corbeille 3 » ou « marque comme lus le 3 ».")
-                return
-            else:
-                self.voix.parler(f"De quel expéditeur ? Donne son numéro dans la liste, entre 1 et {len(groupes)}.")
-                return
-        with console.status("[cyan]✉ Je cherche les mails concernés (sans rien toucher)…[/]", spinner="dots"):
-            plan, erreurs = aria_mail.preparer(action, adresses=adresses, cibles=cibles)
-        for erreur in erreurs:
-            console.print(Text("⚠ " + erreur, style="yellow"))
-        total = sum(len(v) for v in plan.values())
-        if not total:
-            self.voix.parler(f"Je ne trouve aucun mail {quoi} à {verbe}.")
+        etapes = self._etapes_ranger(phrase.split())
+        if not etapes:
+            self.voix.parler("Je n'ai pas compris quoi faire : dis « corbeille 3 » ou « marque comme lus le 3 ».")
             return
-        detail = ", ".join(f"{len(v)} sur {nom}" for nom, v in plan.items())
-        apres = (" Ils resteront récupérables dans la corbeille de ta messagerie (environ 30 jours)."
-                 if action == "corbeille" else "")
-        self.voix.parler(f"Je vais {verbe} {total} mails {quoi} : {detail}.{apres}", brut=True)
+        for e in etapes:                               # tout doit être clair avant de chercher quoi que ce soit
+            cible = self._cible_ranger(e)
+            if isinstance(cible, str):
+                self.voix.parler(cible)
+                return
+            e.update(cible)
+        # la corbeille d'abord : inutile de marquer comme lus des mails qui partent à la corbeille
+        etapes.sort(key=lambda e: (e["action"] != "corbeille", bool(e.get("tout"))))
+        verbes = {"corbeille": "mettre à la corbeille", "lu": "marquer comme lus"}
+
+        def nb(n: int) -> str:
+            return f"{n} mail" if n == 1 else f"{n} mails"
+
+        def fait_de(action: str, n: int) -> str:
+            return "mis à la corbeille" if action == "corbeille" else "marqué comme lu" if n == 1 else "marqués comme lus"
+        with console.status("[cyan]✉ Je cherche les mails concernés (sans rien toucher)…[/]", spinner="dots"):
+            if any(e.get("arnaques") for e in etapes):
+                mails, _, erreurs_l, _ = aria_mail.tous_les_non_lus()
+                suspects = {}
+                for m in mails:
+                    if aria_mail.est_suspect(m) and m.get("adresse"):
+                        suspects.setdefault(m["compte"], {})[m["uid"]] = m["adresse"].lower()
+                for e in etapes:
+                    if e.get("arnaques"):
+                        e["cibles"] = suspects
+            deja_a_la_corbeille: dict[str, set] = {}
+            for e in etapes:
+                if e.get("cibles") == {}:
+                    e["plan"], erreurs = {}, []
+                else:
+                    e["plan"], erreurs = aria_mail.preparer(e["action"], adresses=e.get("adresses"),
+                                                            cibles=e.get("cibles"))
+                for erreur in erreurs:
+                    console.print(Text("⚠ " + erreur, style="yellow"))
+                if e["action"] == "corbeille":
+                    for nom, uids in e["plan"].items():
+                        deja_a_la_corbeille.setdefault(nom, set()).update(uids)
+                else:   # pas la peine de marquer lus ceux qui partent à la corbeille
+                    e["plan"] = {nom: {u: a for u, a in uids.items() if u not in deja_a_la_corbeille.get(nom, ())}
+                                 for nom, uids in e["plan"].items()}
+                    e["plan"] = {nom: uids for nom, uids in e["plan"].items() if uids}
+                e["total"] = sum(len(v) for v in e["plan"].values())
+        utiles = [e for e in etapes if e["total"]]
+        if not utiles:
+            self.voix.parler("Je ne trouve aucun mail à traiter : ils sont peut-être déjà rangés.")
+            return
+        if len(etapes) == 1:
+            e = etapes[0]
+            detail = ", ".join(f"{len(v)} sur {nom}" for nom, v in e["plan"].items())
+            apres = (" Ils resteront récupérables dans la corbeille de ta messagerie (environ 30 jours)."
+                     if e["action"] == "corbeille" else "")
+            self.voix.parler(f"Je vais {verbes[e['action']]} {nb(e['total'])} {e['quoi']} : {detail}.{apres}",
+                             brut=True)
+        else:
+            t = Table(border_style="cyan", title="✉ Ce que je vais faire, dans cet ordre")
+            t.add_column("", justify="right")
+            t.add_column("Action", style="bold")
+            t.add_column("Quels mails", max_width=60)
+            t.add_column("Nombre", justify="right")
+            for i, e in enumerate(etapes, 1):
+                t.add_row(str(i), verbes[e["action"]].capitalize(), Text(e["quoi"]), str(e["total"]))
+            console.print(t)
+            resume = " ; puis ".join(f"{verbes[e['action']]} {nb(e['total'])} {e['quoi']}" for e in utiles)
+            apres = (" Ceux de la corbeille restent récupérables environ 30 jours."
+                     if any(e["action"] == "corbeille" for e in utiles) else "")
+            self.voix.parler(f"Je vais {resume}.{apres}", brut=True)
         if not self.confirmer():
             self.voix.parler("D'accord, je ne touche à rien.")
             return
-        with console.status(f"[cyan]✉ Je range {total} mails…[/]", spinner="dots"):
-            faits, erreurs = aria_mail.appliquer(action, plan)
-        for erreur in erreurs:
-            console.print(Text("⚠ " + erreur, style="yellow"))
-        n = sum(faits.values())
-        fait = "mis à la corbeille" if action == "corbeille" else "marqués comme lus"
-        if n == total:
-            self.voix.parler(f"C'est fait : {n} mails {fait}.", brut=True)
-        else:
-            self.voix.parler(f"{n} mails {fait} sur {total} prévus"
-                             + (" ; il y a eu un problème, voir le message en jaune." if erreurs else
-                                " ; les autres avaient changé entre-temps, je les ai laissés."), brut=True)
+        bilans, probleme = [], False
+        for e in utiles:
+            with console.status(f"[cyan]✉ Je range {nb(e['total'])}…[/]", spinner="dots"):
+                faits, erreurs = aria_mail.appliquer(e["action"], e["plan"])
+            for erreur in erreurs:
+                console.print(Text("⚠ " + erreur, style="yellow"))
+            n = sum(faits.values())
+            probleme |= bool(erreurs)
+            bilans.append(f"{nb(n)} {fait_de(e['action'], n)}" + ("" if n == e["total"] else f" sur {e['total']} prévus"))
+        fin = (" Il y a eu un problème : voir le message en jaune." if probleme else
+               "" if all("prévus" not in b for b in bilans) else
+               " Les autres avaient changé entre-temps, je les ai laissés.")
+        self.voix.parler(("C'est fait : " if not probleme else "") + ", ".join(bilans) + "." + fin, brut=True)
         self.sujet_courant = "mails"
 
     def cmd_desabonner(self, phrase: str) -> None:

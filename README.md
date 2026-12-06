@@ -428,6 +428,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.27.1** : phrases à plusieurs actions (« marque comme lus le 1 2, efface le 5 et marque comme lus
+  les autres » : récapitulatif, un seul « oui », la corbeille d'abord) ; « le 3 » suit la dernière
+  liste affichée (mails ou expéditeurs) ; numéro hors liste = question, jamais deviné ; refus du
+  serveur affiché en clair, avec un 2e essai.
 - **v0.27** : ranger les mails après confirmation : corbeille par expéditeur ou pour les arnaques,
   marquer comme lus (par expéditeur ou tout) ; « mes expéditeurs » reconnu.
 - **v0.26** : résumé des offres d'emploi reçues par mail ; mode de charge de la batterie (conservation à 80 %).

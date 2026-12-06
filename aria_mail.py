@@ -720,19 +720,29 @@ def appliquer(action: str, plan: dict[str, dict[str, str]],
                 capacites = b" ".join(capa or []).upper()
                 if b"MOVE" not in capacites and b"UIDPLUS" not in capacites:
                     raise ErreurMail("ce serveur ne sait pas déplacer des mails sans risque")
+            def un_lot(lot):
+                if action == "lu":
+                    return imap.uid("store", lot, "+FLAGS.SILENT", r"(\Seen)")
+                if b"MOVE" in capacites:
+                    return imap.uid("move", lot, corbeille)
+                # copie dans la corbeille, puis retrait de CES mails seulement (UID EXPUNGE)
+                statut, donnees = imap.uid("copy", lot, corbeille)
+                if statut == "OK":
+                    imap.uid("store", lot, "+FLAGS.SILENT", r"(\Deleted)")
+                    statut, donnees = imap.uid("expunge", lot)
+                return statut, donnees
+
             for i in range(0, len(uids), PAQUET):
                 lot = b",".join(uids[i:i + PAQUET])
-                if action == "lu":
-                    statut, _ = imap.uid("store", lot, "+FLAGS.SILENT", r"(\Seen)")
-                elif b"MOVE" in capacites:
-                    statut, _ = imap.uid("move", lot, corbeille)
-                else:   # copie dans la corbeille, puis retrait de CES mails seulement (UID EXPUNGE)
-                    statut, _ = imap.uid("copy", lot, corbeille)
-                    if statut == "OK":
-                        imap.uid("store", lot, "+FLAGS.SILENT", r"(\Deleted)")
-                        statut, _ = imap.uid("expunge", lot)
+                statut, donnees = un_lot(lot)
+                if statut != "OK":            # un serveur trop sollicité refuse parfois : un 2e essai
+                    time.sleep(3)
+                    statut, donnees = un_lot(lot)
                 if statut != "OK":
-                    raise ErreurMail(f"le serveur a refusé ({statut})")
+                    texte = " ".join(d.decode("utf-8", "replace") if isinstance(d, bytes) else str(d)
+                                     for d in (donnees or []) if d) or "sans explication"
+                    cible = f" vers « {corbeille.strip(chr(34))} »" if action == "corbeille" else ""
+                    raise ErreurMail(f"le serveur a refusé{cible} : {texte}")
                 n += len(uids[i:i + PAQUET])
             faits[nom] = n
         except (OSError, imaplib.IMAP4.error, ErreurMail) as e:
