@@ -464,6 +464,11 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
   - Au lancement du jeu, ARIA transmet son modèle à Écho (`MANA_ECHO_MODELE`) : un seul modèle en mémoire.
 - **v0.46.3** : ARIA moins enthousiaste. Règle TON (pas de « je suis contente que », « excellente idée »,
   un avis honnête avec ses réserves) ; les exemples d'accord au féminin ne sont plus « ravie, contente ».
+- **v0.47** : documents Markdown (`aria_document.py`), rangés dans `~/Documents/ARIA/` et ouverts aussitôt.
+  - « fais-moi un md sur … » : le modèle écrit le document (titre, sections, « à compléter » s'il ne sait pas).
+  - « mets ta réponse dans un md » : sa dernière réponse, telle quelle (sans le modèle).
+  - « résume notre discussion dans un md » : compte rendu (idées, décisions et choses à faire).
+  - Jamais d'écrasement : un nom déjà pris reçoit « -2 », « -3 »…
 
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,

@@ -57,6 +57,7 @@ import aria_menage
 import aria_web
 import aria_veille_web
 import aria_curiosite
+import aria_document
 import aria_fiche
 import aria_briefing
 import aria_jeu
@@ -305,6 +306,8 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            # un document Markdown écrit par elle (avant « résume », « compare »…)
+            (self.MOTS_DOCUMENT, self.cmd_document),
             # avant « fais le ménage » (disques) : le ménage de SA mémoire, et ta fiche
             (["menage de ta memoire", "menage dans ta memoire", "menage de tes souvenirs", "menage dans tes souvenirs",
               "range ta memoire", "range tes souvenirs", "ranger ta memoire", "nettoie ta memoire",
@@ -670,6 +673,7 @@ class Aria:
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
                                     self.cmd_curiosite, self.cmd_menage_memoire, self.cmd_fiche, self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
+                                    self.cmd_document,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -2314,6 +2318,68 @@ class Aria:
         nettoyer = lambda s: re.sub(r"^(?:entre |le |la |les |l |un |une |des |du |de )+", "", s.strip()).strip(" ?")
         a, b = nettoyer(morceaux[0]), nettoyer(morceaux[1])
         return (a, b) if a and b else None
+
+    MOTS_DOCUMENT = ["un md", "en md", "fichier md", "document md", "un markdown", "en markdown",
+                     "fichier markdown", "document markdown", "un fichier markdown", "format markdown",
+                     "fais moi un document", "fais un document", "ecris un document", "ecris moi un document",
+                     "redige un document", "redige moi un document", "fais moi une fiche md"]
+    MOTS_DOC_REPONSE = ["ta reponse", "ta derniere reponse", "ce que tu viens de dire", "ce que tu viens d ecrire"]
+    MOTS_DOC_RESUME = ["notre discussion", "notre conversation", "ce qu on a dit", "ce qu on vient de dire",
+                       "nos echanges", "la discussion", "la conversation", "cette discussion", "cette conversation"]
+
+    def cmd_document(self, phrase: str) -> None:
+        """Un fichier Markdown dans ~/Documents/ARIA : sur un sujet, ta dernière réponse, ou notre discussion."""
+        utilisateur = self.memoire.get("utilisateur") or "opérateur"
+        session = list(self.cerveau.session)
+        original = self.derniere_entree or phrase
+        maintenant = datetime.now()
+        if contient(phrase, self.MOTS_DOC_REPONSE):
+            if not session:
+                self.voix.parler("Je n'ai encore rien répondu dans cette session : il n'y a rien à mettre dans un md.")
+                return
+            dernier = session[-1]
+            titre = " ".join(dernier["question"].split()[:8]) or "Réponse d'ARIA"
+            texte = f"# {titre}\n\n{dernier['reponse'].strip()}\n"
+        else:
+            if contient(phrase, self.MOTS_DOC_RESUME):
+                if not session:
+                    self.voix.parler("On n'a pas encore discuté dans cette session : rien à résumer.")
+                    return
+                titre = f"Discussion du {maintenant:%d/%m/%Y}"
+                consigne = aria_document.consigne_resume(aria_document.conversation(session), utilisateur)
+            else:
+                m = re.search(r"\b(?:sur|à propos d(?:e|u|es|')|a propos d(?:e|u|es|')|au sujet d(?:e|u|es|'))\s*(.+)$",
+                              original, re.I)
+                sujet = m.group(1).strip(" .?!»«\"") if m else ""
+                if not sujet:
+                    self.voix.parler("Sur quel sujet ? Par exemple : « fais-moi un md sur les quartiers de "
+                                     "Mana World », « mets ta réponse dans un md » ou « résume notre discussion "
+                                     "dans un md ».")
+                    return
+                titre = sujet[:1].upper() + sujet[1:]
+                consigne = aria_document.consigne_sujet(sujet, aria_document.conversation(session, 3000),
+                                                        utilisateur)
+            try:
+                with console.status("[cyan]📝 J'écris le document… (une à deux minutes)[/]", spinner="dots"):
+                    texte = aria_document.nettoyer(self._demander_modele(consigne, 700))
+            except CerveauIndisponible as e:
+                self.voix.parler(f"Je n'ai pas pu écrire le document ({e}).", style="yellow", brut=True)
+                return
+            if len(texte.strip()) < 20:
+                self.voix.parler("Le modèle ne m'a rien rendu d'utilisable. Réessaie, peut-être avec un sujet plus précis.")
+                return
+            if not texte.lstrip().startswith("#"):
+                texte = f"# {titre}\n\n{texte}"
+            titre = aria_document.titre_du_document(texte, titre)
+        lignes = texte.splitlines()
+        lignes.insert(1, f"\n*Écrit par ARIA le {maintenant:%d/%m/%Y à %H:%M}.*")
+        try:
+            chemin = aria_document.ecrire("\n".join(lignes) + "\n", titre)
+        except OSError as e:
+            self.voix.parler(f"Je n'ai pas pu enregistrer le fichier ({e}).", style="yellow", brut=True)
+            return
+        self.voix.parler(f"📝 C'est écrit : {chemin.name}, dans Documents › ARIA. Je te l'ouvre.")
+        aria_document.ouvrir(chemin)
 
     def cmd_comparer(self, phrase: str) -> None:
         """« compare le Steam Deck et la ROG Ally » : 2 recherches, les meilleures pages lues, un tableau."""

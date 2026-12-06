@@ -187,6 +187,9 @@ Proposées le 06/12/2026, par ordre d'intérêt :
    - Liés à la partie : indice de quête, rumeur sur le quartier où l'on est, message codé qui débloque
      un fragment de mémoire d'Écho ; Écho peut réagir à un flash (sa « pulsation cyan » vers les Quais).
    - Panneau [03] AUDIO du deck : « ⚠ ÉMISSION PIRATE » à la place du titre pendant un flash.
+   - Signal parasite en boucle (ton idée) : un fond de crépitement façon vinyle qui tourne à l'infini
+     sous les flashs (et pour annoncer qu'une émission pirate prend l'antenne). Tout en mp3, pour
+     la simplicité (LuneTube lit déjà le mp3 avec mpg123).
    - À décider : fréquence des flashs, qui les écrit (toi, ou ARIA propose et tu choisis), branche du jeu.
 
 Déjà notés plus haut et toujours à faire par toi : le diagnostic Gmail (section 4).

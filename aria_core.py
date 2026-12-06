@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.46.3"
+VERSION = "0.47"
 
 
 def utiliser_venv() -> None:
@@ -577,6 +577,9 @@ class Cerveau:
             "Pour en lancer un, l'opérateur doit taper « lancer » suivi du nom. "
             "Commandes utiles : aide, visite, état, programmes, journal, « souvenirs » suivi d'un sujet, "
             "« retiens que » suivi d'une information à noter, quitter. "
+            "Le programme sait aussi écrire un fichier Markdown dans Documents › ARIA : « fais-moi un md sur "
+            "… », « mets ta réponse dans un md », « résume notre discussion dans un md » ; si on te demande "
+            "un document ou un md, propose ces phrases au lieu de dire que tu ne sais pas. "
             "L'opérateur peut aussi te demander de régler le son ou la luminosité, d'ouvrir ses "
             "dossiers, de verrouiller ou d'éteindre l'ordinateur : c'est le programme qui s'en charge, "
             "après sa confirmation. Toi, tu ne peux agir sur rien : ne prétends JAMAIS avoir fait "
