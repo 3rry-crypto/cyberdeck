@@ -180,5 +180,13 @@ Proposées le 06/12/2026, par ordre d'intérêt :
    surveillé) envoyées sur ton iPhone via ntfy (application gratuite, sans compte).
 6. **Fenêtre « Veilles »** — dans PARAMÈTRES : pages surveillées (prix, changements), expéditeurs de mails
    suivis et rappels, réunis dans une seule fenêtre pour les voir, les modifier ou les supprimer.
+7. **Radio pirate dans Mana World** (idée d'ARIA, retenue par toi) — LuneTube joue de vraies webradios,
+   dont on ne contrôle pas le contenu : on intercale donc de courts flashs à nous entre les morceaux.
+   - Flashs écrits dans le lore (ex. « Ici Radio Brume… »), lus par une voix Piper déjà installée,
+     générés d'avance en fichiers audio : aucune connexion ni modèle pendant la partie.
+   - Liés à la partie : indice de quête, rumeur sur le quartier où l'on est, message codé qui débloque
+     un fragment de mémoire d'Écho ; Écho peut réagir à un flash (sa « pulsation cyan » vers les Quais).
+   - Panneau [03] AUDIO du deck : « ⚠ ÉMISSION PIRATE » à la place du titre pendant un flash.
+   - À décider : fréquence des flashs, qui les écrit (toi, ou ARIA propose et tu choisis), branche du jeu.
 
 Déjà notés plus haut et toujours à faire par toi : le diagnostic Gmail (section 4).
