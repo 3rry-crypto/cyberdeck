@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.20"
+VERSION = "0.20.1"
 
 
 def utiliser_venv() -> None:
@@ -360,7 +360,7 @@ class Cerveau:
 
     def __init__(self, reglages: dict):
         self.actif = reglages.get("active", False)
-        self.modele = reglages.get("modele", "llama3.2:3b")
+        self.modele = reglages.get("modele", "gemma3:4b")
         self.adresse = reglages.get("adresse", "http://localhost:11434").rstrip("/")
         self.souvenirs = reglages.get("souvenirs", 6)          # échanges retenus
         self.longueur_max = reglages.get("longueur_max", 200)  # tokens par réponse

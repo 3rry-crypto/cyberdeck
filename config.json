@@ -4,7 +4,7 @@
   "vitesse_texte": 0.018,
   "ia_locale": {
     "active": true,
-    "modele": "llama3.2:3b",
+    "modele": "gemma3:4b",
     "adresse": "http://localhost:11434",
     "souvenirs": 6,
     "longueur_max": 200,

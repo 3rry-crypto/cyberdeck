@@ -65,7 +65,7 @@ Raccourcis : F1 aide, F2 état, F3 journal, F4 mes applications, F5 parler au mi
 
 ```bash
 curl -fsSL https://ollama.com/install.sh | sh
-ollama pull llama3.2:3b
+ollama pull gemma3:4b
 ```
 
 Au démarrage, ARIA indique si son « module de réflexion » est en ligne.
@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20.1** : modèle par défaut `gemma3:4b` (Google) au lieu de `llama3.2:3b` : meilleur français, réponses plus sensées (~8,5 tokens/s sur le deck contre ~11). Pour revenir en arrière : `"modele": "llama3.2:3b"` dans `config.json`.
 - **v0.20** : interface graphique Qt (`aria_qt.py`) avec visage animé synchronisé sur la voix, veille dans la barre des tâches, `demarrage.sh --qt`.
 - **v0.19** : vocabulaire de l'écoute (mots anglais, applis, « apprends le mot … ») avec correction, sites web et recherches YouTube / Google.
 - **v0.18** : parcourir les mails : pages, « lis le suivant », une seule boîte, navigateur F8 (flèches + Entrée).

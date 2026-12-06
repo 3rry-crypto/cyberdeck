@@ -13,7 +13,7 @@ modèle local) est dans aria_core.py.
 
 Fonctionne entièrement hors ligne.
 Dépendances : rich, psutil  (sudo apt install python3-rich python3-psutil)
-Niveau 3    : Ollama + un modèle  (ollama pull llama3.2:3b)
+Niveau 3    : Ollama + un modèle  (ollama pull gemma3:4b)
 
 Lancement : python3 aria.py            (avec animations)
             python3 aria.py --rapide   (sans animations)
