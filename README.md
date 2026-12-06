@@ -447,6 +447,15 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.42** : curiosité (`aria_curiosite.py`). Quand tu ne lui parles plus depuis 10 minutes (entre 9 h et
+  23 h, branchée ou batterie au-dessus de 40 %, 3 fois par jour au plus), elle choisit un de tes centres
+  d'intérêt ou un de ses souvenirs, cherche sur le web, lit une page et note ce qu'elle a appris. À ta
+  prochaine discussion, elle peut t'en parler (une fois par découverte). Rien de personnel ne part vers
+  les moteurs de recherche : ton nom et les noms propres de ses souvenirs sont retirés de la requête.
+  Onglet 🔭 dans la colonne de droite, bouton 🔭 Curiosité dans PARAMÈTRES (réglages, sujets, explorer
+  maintenant, découvertes). À la voix : « tes découvertes », « intéresse-toi à … », « va explorer »,
+  « curiosité off ». Pages notées dans le journal du web (pourquoi : curiosité).
+
 - **v0.41** : elle répond vite et parle davantage. Le prompt système reste fixe ; l'heure, l'état du deck
   (seulement s'il en est question ou en cas de problème) et les souvenirs utiles passent dans un
   « [Contexte…] » au début de chaque message. Ollama garde alors la conversation en cache : la première

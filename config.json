@@ -181,6 +181,16 @@
       "Jeuxvideo.com": "https://www.jeuxvideo.com/rss/rss.xml"
     }
   },
+  "curiosite": {
+    "active": true,
+    "par_jour": 3,
+    "inactivite_minutes": 10,
+    "heure_debut": 9,
+    "heure_fin": 23,
+    "batterie_min": 40,
+    "themes": ["développement de jeux vidéo avec raylib et C++", "univers cyberpunk",
+               "intelligence artificielle locale (Ollama, petits modèles)"]
+  },
   "agenda": {
     "calendrier": ""
   },

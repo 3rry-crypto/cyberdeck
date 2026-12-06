@@ -11,6 +11,7 @@ Encart PARAMÈTRES d'ARIA (interface Qt) : deux fenêtres en plus de la Personna
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timedelta
 
 from PySide6.QtCore import Qt, QUrl
@@ -377,3 +378,183 @@ class DialogueSouvenirs(QDialog):
         self.courant = None
         self.afficher()
         self._edition_active(False)
+
+
+# --------------------------------------------------------------------------- Curiosité
+
+class DialogueCuriosite(QDialog):
+    """Sa curiosité : quand elle explore, sur quels sujets, et ce qu'elle a appris."""
+
+    def __init__(self, parent, moteur, journal=None):
+        super().__init__(parent)
+        import aria_curiosite
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QCheckBox, QFormLayout, QSpinBox
+        self.ac = aria_curiosite
+        self.moteur = moteur
+        self.journal_discussion = journal or (lambda _t: None)
+        self.setWindowTitle("🔭 Curiosité : ce qu'ARIA apprend toute seule")
+        self.setStyleSheet(STYLE_PARAMETRES)
+        self.resize(1100, 680)
+        r = moteur.curiosite.reglages()
+
+        self.active = QCheckBox("Elle va se renseigner toute seule quand tu ne lui parles pas")
+        self.active.setChecked(r["active"])
+        def nombre(mini, maxi, valeur, suffixe):
+            s = QSpinBox()
+            s.setRange(mini, maxi)
+            s.setValue(int(valeur))
+            s.setSuffix(suffixe)
+            return s
+        self.par_jour = nombre(1, 12, r["par_jour"], " découverte(s) par jour au plus")
+        self.inactivite = nombre(2, 240, r["inactivite_minutes"], " min sans que tu lui parles")
+        self.debut = nombre(0, 23, r["heure_debut"], " h")
+        self.fin = nombre(1, 24, r["heure_fin"], " h")
+        self.batterie = nombre(0, 100, r["batterie_min"], " % (sur batterie)")
+        heures = QHBoxLayout()
+        heures.addWidget(QLabel("de"))
+        heures.addWidget(self.debut)
+        heures.addWidget(QLabel("à"))
+        heures.addWidget(self.fin)
+        heures.addStretch()
+        self.themes = QPlainTextEdit("\n".join(r["themes"]))
+        self.themes.setPlaceholderText("Un sujet par ligne, par exemple : développement de jeux avec raylib")
+        self.themes.setFixedHeight(90)
+        form = QFormLayout()
+        form.addRow("", self.active)
+        form.addRow("Combien", self.par_jour)
+        form.addRow("Quand", self.inactivite)
+        form.addRow("Heures", heures)
+        form.addRow("Batterie minimum", self.batterie)
+        form.addRow("Tes centres\nd'intérêt", self.themes)
+        enregistrer = QPushButton("Enregistrer les réglages", objectName="principal")
+        explorer = QPushButton("🔭 Explorer maintenant")
+        enregistrer.clicked.connect(self.enregistrer)
+        explorer.clicked.connect(self.explorer)
+        boutons = QHBoxLayout()
+        boutons.addWidget(enregistrer)
+        boutons.addWidget(explorer)
+        boutons.addStretch()
+        self.statut = QLabel(objectName="resume")
+        explication = QLabel("Elle choisit un de tes centres d'intérêt ou un de ses souvenirs, cherche sur le web, "
+                             "lit une page et note ce qu'elle a appris. Elle t'en parle à ta prochaine discussion. "
+                             "Lecture seule ; chaque page est notée dans le journal du web (🌐 Web).")
+        explication.setObjectName("aide")
+        explication.setWordWrap(True)
+
+        self.table = _tableau(["Quand", "Sujet", "Ce qu'elle a appris", "Source"])
+        self.table.setWordWrap(True)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.doubleClicked.connect(self.ouvrir)
+        oublier = QPushButton("Oublier cette découverte…", objectName="danger")
+        oublier.clicked.connect(self.oublier)
+        bas = QHBoxLayout()
+        bas.addWidget(QLabel("Double-clic : ouvrir la source", objectName="aide"))
+        bas.addStretch()
+        bas.addWidget(oublier)
+
+        boite = QVBoxLayout(self)
+        boite.addLayout(form)
+        boite.addLayout(boutons)
+        boite.addWidget(self.statut)
+        boite.addWidget(explication)
+        boite.addWidget(self.table, 1)
+        boite.addLayout(bas)
+        self.afficher()
+        self.minuterie = QTimer(self, timeout=self.maj_statut)
+        self.minuterie.start(2000)
+        self.maj_statut()
+
+    def afficher(self) -> None:
+        self.liste = list(reversed(self.ac.decouvertes()))
+        self.table.setRowCount(len(self.liste))
+        for i, d in enumerate(self.liste):
+            self.table.setItem(i, 0, _case(aria_core.date_lisible(d["date"])[:5] + " " + d["date"][11:16]))
+            self.table.setItem(i, 1, _case(d["question"], CYAN, f"{d.get('origine', '')} : {d.get('sujet', '')}"))
+            self.table.setItem(i, 2, _case(d["decouverte"], None, d["decouverte"]))
+            self.table.setItem(i, 3, _case(d.get("source_titre") or d["source_url"], GRIS, d["source_url"]))
+        self.table.resizeColumnToContents(0)
+        self.table.setColumnWidth(1, 220)
+        self.table.setColumnWidth(3, 200)
+        self.table.resizeRowsToContents()
+        for i in range(self.table.rowCount()):             # texte complet dans l'infobulle
+            self.table.setRowHeight(i, min(self.table.rowHeight(i), 84))
+
+    def maj_statut(self) -> None:
+        c = self.moteur.curiosite
+        if c.en_cours:
+            texte = "🔭 En ce moment : " + (c.etape or "elle explore…")
+        else:
+            capteurs = getattr(self.parent(), "derniers_capteurs", None) or aria_core.lire_capteurs()
+            raison = c.pourquoi_pas(capteurs, time.time() - self.moteur.derniere_activite)
+            texte = "Prête à explorer au prochain moment calme." if raison is None else f"En attente : {raison}."
+        nombre = len(self.ac.decouvertes())
+        if self.table.rowCount() != nombre:
+            self.afficher()
+        self.statut.setText(f"{texte}   ·   {nombre} découverte(s) gardée(s)")
+
+    def enregistrer(self) -> None:
+        themes = [t.strip() for t in self.themes.toPlainText().splitlines() if t.strip()]
+        self.ac.regler(active=self.active.isChecked(), par_jour=self.par_jour.value(),
+                       inactivite_minutes=self.inactivite.value(), heure_debut=self.debut.value(),
+                       heure_fin=max(self.fin.value(), self.debut.value() + 1),
+                       batterie_min=self.batterie.value(), themes=themes)
+        self.journal_discussion("🔭 Réglages de curiosité enregistrés.")
+        self.maj_statut()
+
+    def explorer(self) -> None:
+        m = self.moteur
+        if not getattr(m, "web_actif", True) or not getattr(m, "cerveau_pret", False):
+            QMessageBox.information(self, "Curiosité", "Il faut le web et son module de réflexion (Ollama).")
+            return
+        if not m.curiosite.lancer(m.journal, m.memoire.get("utilisateur") or "opérateur", m.prechauffer):
+            QMessageBox.information(self, "Curiosité", "Elle est déjà en train d'explorer.")
+            return
+        self.journal_discussion("🔭 Elle part explorer (une ou deux minutes).")
+        self.maj_statut()
+
+    def ouvrir(self, index) -> None:
+        url = self.liste[index.row()].get("source_url", "")
+        if url.startswith(("http://", "https://")):
+            QDesktopServices.openUrl(QUrl(url))
+
+    def oublier(self) -> None:
+        lignes = self.table.selectionModel().selectedRows()
+        if not lignes:
+            return
+        d = self.liste[lignes[0].row()]
+        if QMessageBox.question(self, "Oublier ?", f"J'oublie la découverte « {d['question']} » ?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        toutes = self.ac.decouvertes()
+        for i, x in enumerate(toutes):
+            if x.get("date") == d.get("date") and x.get("question") == d.get("question"):
+                self.ac.oublier(i)
+                break
+        self.afficher()
+
+
+def html_onglet_curiosite(moteur, capteurs: dict | None) -> str:
+    """Le petit onglet CURIOSITÉ de la colonne de droite : ce qu'elle fait, ses 3 dernières découvertes."""
+    import html as h
+    import time as t
+    import aria_curiosite
+    c = moteur.curiosite
+    if c.en_cours:
+        etat = f'<span style="color:{JAUNE}">🔭 {h.escape(c.etape or "elle explore…")}</span>'
+    elif capteurs is not None:
+        raison = c.pourquoi_pas(capteurs, t.time() - moteur.derniere_activite)
+        etat = (f'<span style="color:{VERT}">prête au prochain moment calme</span>' if raison is None
+                else f'<span style="color:{GRIS}">{h.escape(raison)}</span>')
+    else:
+        etat = ""
+    morceaux = [etat]
+    liste = aria_curiosite.decouvertes()[-3:]
+    if not liste:
+        morceaux.append(f'<span style="color:{GRIS}">Rien encore. « va explorer » pour essayer.</span>')
+    for d in reversed(liste):
+        texte = d["decouverte"] if len(d["decouverte"]) < 230 else d["decouverte"][:230] + "…"
+        morceaux.append(f'<span style="color:{GRIS}">{d["date"][8:10]}/{d["date"][5:7]} {d["date"][11:16]}</span> '
+                        f'<span style="color:{CYAN}">{h.escape(d["question"])}</span><br>{h.escape(texte)} '
+                        f'<a href="{h.escape(d["source_url"])}" style="color:{GRIS}">source</a>')
+    return "<br><br>".join(m for m in morceaux if m)

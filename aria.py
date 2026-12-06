@@ -56,6 +56,7 @@ import aria_etat
 import aria_menage
 import aria_web
 import aria_veille_web
+import aria_curiosite
 import aria_sauvegarde
 import aria_mail
 import aria_meteo
@@ -267,12 +268,14 @@ class Aria:
         self.surveillance.sources.append(self.historique_batterie.points)
         self.veille_mail = aria_mail.VeilleMail(self.config.get("mail", {}))
         self.veille_web = aria_veille_web.VeilleWeb(self.config.get("web", {}))   # pages surveillées
+        self.derniere_activite = time.time()      # dernier message reçu (la curiosité attend que tu sois loin)
         self.veille_mail.suivis = list(self.memoire.get("mails_suivis", []))
         self.surveillance.sources.append(self.veille_mail.points)
         self.surveillance.sources.append(self.point_sauvegarde)
         self.derniers_mails: list[dict] = []
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
+        self.curiosite = aria_curiosite.Curiosite(self.cerveau, self.config.get("curiosite", {}))
         self.cerveau_pret = False
         aria_web.JOURNAL_ACTIF = self.config.get("web", {}).get("journal", True)   # web.jsonl
         self.journal = charger_journal()
@@ -294,6 +297,11 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            # sa curiosité : ce qu'elle a appris toute seule sur le web
+            (["tes decouvertes", "qu as tu decouvert", "qu est ce que tu as decouvert", "tu as decouvert quoi",
+              "qu as tu appris", "qu est ce que tu as appris", "tu as appris quoi", "ta curiosite", "curiosite",
+              "interesse toi a", "interesse toi aux", "interesse toi au", "renseigne toi sur",
+              "va te renseigner sur", "explore", "va explorer"], self.cmd_curiosite),
             # avant « internet » (réseau), « journal » (souvenirs) et « efface » : le journal du web
             (["qu as tu consulte", "qu est ce que tu as consulte", "tu as consulte quoi",
               "sites consultes", "sites que tu as consultes", "pages consultees",
@@ -643,7 +651,7 @@ class Aria:
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
-                                    self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
+                                    self.cmd_curiosite, self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -680,6 +688,7 @@ class Aria:
         #    Une longue phrase qui contient « lancer » par hasard part au modèle.
         sans_nom = phrase
         if not corrige:
+            self.derniere_activite = time.time()
             aria_web.POURQUOI = original or phrase       # noté dans le journal du web si une page est lue
             self.phrase_brute = original or phrase       # avec ses points (« facebook.com »)
         nom_ia = normaliser(self.config["nom_ia"])
@@ -762,7 +771,8 @@ class Aria:
                 choisis = self.memoire_longue.choisir(original, self.journal)
                 # prompt système fixe (gardé en cache par Ollama) + contexte du moment dans le message
                 flux = self.cerveau.demander_flux(original, self.systeme_fixe(),
-                                                  self.cerveau.contexte(lire_capteurs(), choisis, original))
+                                                  self.cerveau.contexte(lire_capteurs(), choisis, original,
+                                                                        self.decouverte_a_partager()))
                 premier = next(flux, None)
             if premier is None:
                 raise CerveauIndisponible("réponse vide")
@@ -802,6 +812,13 @@ class Aria:
             for alerte in self.veille_web.alertes():          # prix en baisse, page changée : voix + notification
                 self.voix.parler(alerte, style="bold magenta", brut=True)
                 self.notifier(alerte)
+            # curiosité : quand tu ne lui parles plus depuis un moment, elle va se renseigner toute seule
+            if self.cerveau_pret:
+                self.curiosite.lancer_si_besoin(capteurs, time.time() - self.derniere_activite, self.journal,
+                                                self.memoire.get("utilisateur") or "opérateur", self.prechauffer)
+            for d in self.curiosite.trouvailles():            # une ligne discrète (sans voix)
+                self.voix.parler(f"🔭 Curiosité : j'ai lu quelque chose sur « {d['question']} ». "
+                                 "Je t'en parlerai, ou demande-moi « tes découvertes ».", style="dim", brut=True)
         for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
             if niveau == "info":
                 self.voix.parler(message, style=COULEUR_OK)
@@ -881,6 +898,8 @@ class Aria:
         t.add_row("résume <lien YouTube>", "Résumé d'une vidéo d'après ses sous-titres (ou une question : "
                   "« <lien> il parle de quoi sur l'énergie ? »)")
         t.add_row("compare <A> et <B>", "Deux recherches, les pages lues, un tableau et un verdict (~ 2 min)")
+        t.add_row("tes découvertes", "Ce qu'elle a appris toute seule sur le web quand tu ne lui parlais pas "
+                  "(« intéresse-toi à … », « va explorer », « curiosité off »)")
         t.add_row("surveille le prix de <lien> (sous 300 €)", "Relue une fois par jour, alerte si le prix baisse "
                   "(aussi « préviens-moi si cette page change <lien> », « mes surveillances »)")
         t.add_row("interdis le site <adresse>", "ARIA ne lit ni n'ouvre plus ce site (« autorise le site … », "
@@ -2538,6 +2557,69 @@ class Aria:
         fin = (f" ; {len(connus)} site{'s' if len(connus) > 1 else ''} déjà autorisé{'s' if len(connus) > 1 else ''}"
                if aria_web.MODE == "demander" and connus else "")
         self.voix.parler(f"{debut}. Mode : {mode}{fin}.", brut=True)
+
+    def decouverte_a_partager(self) -> dict | None:
+        """Une découverte récente (moins de 3 jours) pas encore proposée : elle va dans le contexte
+        du prochain message, une seule fois, et ARIA en parle si ça s'y prête."""
+        if not self.web_actif:
+            return None
+        d = aria_curiosite.Curiosite.a_partager()
+        if d and d.get("date", "") >= (datetime.now() - timedelta(days=3)).isoformat():
+            return d
+        return None
+
+    def cmd_curiosite(self, phrase: str) -> None:
+        """« tes découvertes », « qu'as-tu appris ? », « intéresse-toi à … », « va explorer »,
+        « curiosité on / off » : ce qu'ARIA apprend toute seule sur le web quand tu ne lui parles pas."""
+        r = self.curiosite.reglages()
+        original = self.phrase_brute or phrase
+        m = re.search(r"(?:int[ée]resse[- ]toi|renseigne[- ]toi|va te renseigner)\s+(?:à|a|aux|au|sur)\s+(.+)",
+                      original, re.IGNORECASE)
+        if m:
+            theme = m.group(1).strip().rstrip(".!?")
+            if theme and theme.lower() not in [t.lower() for t in r["themes"]]:
+                aria_curiosite.regler(themes=r["themes"] + [theme])
+            self.voix.parler(f"D'accord, je m'intéresserai à « {theme} » quand j'aurai un moment.", brut=True)
+            return
+        if contient(phrase, ["off", "desactive", "arrete", "stop", "coupe"]):
+            aria_curiosite.regler(active=False)
+            self.voix.parler("Je reste sage : je n'irai plus me renseigner toute seule.")
+            return
+        if contient(phrase, ["on", "active", "reactive", "remets"]) and not contient(phrase, ["decouvert", "appris"]):
+            aria_curiosite.regler(active=True)
+            self.voix.parler("Curiosité activée : quand tu ne me parles pas, j'irai apprendre des choses.")
+            return
+        if contient(phrase, ["explore", "va explorer"]):
+            if not self.web_actif or not self.cerveau_pret:
+                self.voix.parler("Je ne peux pas explorer : il me faut le web et mon module de réflexion.")
+                return
+            lance = self.curiosite.lancer(self.journal, self.memoire.get("utilisateur") or "opérateur",
+                                          self.prechauffer)
+            self.voix.parler("J'y vais ! Je te dirai ce que j'ai trouvé (une minute ou deux)." if lance
+                             else "Je suis déjà en train d'explorer.")
+            return
+        liste = aria_curiosite.decouvertes()
+        if not liste:
+            etat = "activée" if r["active"] else "désactivée"
+            self.voix.parler(f"Je n'ai encore rien découvert. Ma curiosité est {etat} : j'explore quand tu ne me "
+                             f"parles plus depuis {r['inactivite_minutes']} minutes, entre {r['heure_debut']} h et "
+                             f"{r['heure_fin']} h. Dis « va explorer » pour que j'essaie tout de suite.", brut=True)
+            return
+        t = Table(title="🔭 Ce que j'ai appris toute seule", border_style="cyan", show_lines=True)
+        t.add_column("Quand", style="dim", no_wrap=True)
+        t.add_column("Découverte")
+        for d in liste[-6:]:
+            texte = Text(d["question"] + "\n", style="bold cyan")
+            texte.append(d["decouverte"] + "\n")
+            texte.append(self.lien(d.get("source_titre") or d["source_url"], d["source_url"], "dim underline"))
+            t.add_row(date_lisible(d["date"])[:5] + " " + d["date"][11:16], texte)
+        console.print(t)
+        dernier = liste[-1]
+        donnees = aria_curiosite.charger()
+        if donnees["decouvertes"]:
+            donnees["decouvertes"][-1]["partagee"] = True
+            aria_curiosite.sauver(donnees)
+        self.voix.parler(dernier["decouverte"], brut=True)
 
     def cmd_journal_web(self, phrase: str) -> None:
         """« qu'as-tu consulté aujourd'hui ? », « historique web d'hier / de la semaine », « efface le journal

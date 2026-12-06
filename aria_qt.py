@@ -791,6 +791,7 @@ QPushButton#agenda {{ color: {JAUNE}; }}
 QPushButton#perso {{ color: {MAGENTA}; text-align: center; }}
 QPushButton#web {{ color: {CYAN}; text-align: center; }}
 QPushButton#souvenirs {{ color: {VERT}; text-align: center; }}
+QPushButton#curiosite {{ color: {JAUNE}; text-align: center; }}
 QPlainTextEdit, QSpinBox {{ background: #0b1420; color: white; border: 1px solid #1e6f86; border-radius: 6px;
                            padding: 4px; }}
 QCheckBox, QFormLayout QLabel {{ color: {TEXTE_DEFAUT}; }}
@@ -902,6 +903,16 @@ class FenetreAria(QMainWindow):
             page.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.pages[cle] = page
             self.onglets.addTab(page, titre)
+        curiosite = QLabel("…")                    # ce qu'elle apprend toute seule (liens cliquables)
+        curiosite.setTextFormat(Qt.RichText)
+        curiosite.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        curiosite.setWordWrap(True)
+        curiosite.setOpenExternalLinks(True)
+        curiosite.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.pages["curiosite"] = curiosite
+        self.onglets.addTab(curiosite, "🔭")
+        self.onglets.setTabToolTip(self.onglets.count() - 1, "Curiosité : ce qu'elle apprend toute seule")
+        self.derniers_capteurs = None
         self.etat = self.pages["systeme"]
         self.details = {}
         self.debit = aria_etat.Debit()
@@ -929,15 +940,16 @@ class FenetreAria(QMainWindow):
             b.clicked.connect(action)
             droite.addWidget(b)
         droite.addWidget(self._titre_encart("PARAMÈTRES"))
-        parametres = QHBoxLayout()
-        for texte, nom_objet, action, info in (
-                ("🎭 Personnalité", "perso", self.ouvrir_personnalite, "Sa personnalité, sa créativité (F9)"),
+        parametres = QGridLayout()
+        for i, (texte, nom_objet, action, info) in enumerate((
+                ("🎭 Personnalité", "perso", self.ouvrir_personnalite, "Sa personnalité, son bavardage (F9)"),
+                ("🔭 Curiosité", "curiosite", self.ouvrir_curiosite, "Ce qu'elle apprend toute seule sur le web"),
                 ("🌐 Web", "web", self.ouvrir_web, "Ses recherches et les pages lues (F11)"),
-                ("📓 Souvenirs", "souvenirs", self.ouvrir_souvenirs, "Lire et corriger son journal (F12)")):
+                ("📓 Souvenirs", "souvenirs", self.ouvrir_souvenirs, "Lire et corriger son journal (F12)"))):
             b = QPushButton(texte, objectName=nom_objet)
             b.setToolTip(info)
             b.clicked.connect(action)
-            parametres.addWidget(b)
+            parametres.addWidget(b, i // 2, i % 2)
         droite.addLayout(parametres)
         raccourcis = QHBoxLayout()
         for texte in ("Visite", "Journal", "Aide"):
@@ -1110,6 +1122,13 @@ class FenetreAria(QMainWindow):
         journal = lambda texte: self.ecrire(Text(texte, style="cyan"))
         self._ouvrir_unique("dialogue_web", lambda: aria_qt_parametres.DialogueWeb(self, journal))
 
+    def ouvrir_curiosite(self) -> None:
+        """Sa curiosité : réglages, sujets, et tout ce qu'elle a appris."""
+        import aria_qt_parametres
+        journal = lambda texte: self.ecrire(Text(texte, style="cyan"))
+        self._ouvrir_unique("dialogue_curiosite",
+                            lambda: aria_qt_parametres.DialogueCuriosite(self, self.moteur, journal))
+
     def ouvrir_souvenirs(self) -> None:
         """Le journal d'ARIA : lire, corriger, ajouter, supprimer des souvenirs."""
         import aria_qt_parametres
@@ -1248,6 +1267,7 @@ class FenetreAria(QMainWindow):
         threading.Thread(target=travail, daemon=True).start()
 
     def afficher_capteurs(self, c: dict, points: list[dict]) -> None:
+        self.derniers_capteurs = c
         texte = vers_html(aria.tableau_etat(c, largeur_barre=14, compact=True), 44)
         d = self.details
         extra = []
@@ -1291,6 +1311,12 @@ class FenetreAria(QMainWindow):
 
     def afficher_details(self, d: dict) -> None:
         self.details = d
+        try:
+            import aria_qt_parametres
+            self.pages["curiosite"].setText(aria_qt_parametres.html_onglet_curiosite(self.moteur,
+                                                                                    self.derniers_capteurs))
+        except Exception:
+            pass
         # VPN et réseau
         lignes = []
         if d["vpns"]:
