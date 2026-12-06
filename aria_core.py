@@ -380,6 +380,17 @@ class CerveauIndisponible(Exception):
     pass
 
 
+def erreur_ollama(e: urllib.error.HTTPError) -> str:
+    """« erreur Ollama 400 : le texte est trop long pour le modèle » : le code ET la raison donnée par Ollama."""
+    try:
+        detail = json.loads(e.read().decode("utf-8", "replace")).get("error", "")
+    except (ValueError, OSError, AttributeError):
+        detail = ""
+    if "context length" in detail:
+        detail = "le texte est trop long pour le modèle"
+    return f"erreur Ollama {e.code}" + (f" : {detail}" if detail else "")
+
+
 class Cerveau:
     """Discute avec Ollama (http://localhost:11434) sans bibliothèque externe."""
 
@@ -402,7 +413,7 @@ class Cerveau:
             with urllib.request.urlopen(req, timeout=delai) as rep:
                 return json.loads(rep.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            raise CerveauIndisponible(f"erreur Ollama {e.code}") from e
+            raise CerveauIndisponible(erreur_ollama(e)) from e
         except (urllib.error.URLError, OSError) as e:
             raise CerveauIndisponible("Ollama ne répond pas") from e
 
@@ -532,7 +543,7 @@ class Cerveau:
                     if paquet.get("done"):
                         break
         except urllib.error.HTTPError as e:
-            raise CerveauIndisponible(f"erreur Ollama {e.code}") from e
+            raise CerveauIndisponible(erreur_ollama(e)) from e
         except (urllib.error.URLError, OSError) as e:
             raise CerveauIndisponible("Ollama ne répond pas") from e
         except json.JSONDecodeError as e:

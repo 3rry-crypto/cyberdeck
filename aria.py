@@ -1300,8 +1300,11 @@ class Aria:
 
     def extraire_offres(self, alertes: list[dict]) -> list[dict]:
         """Le modèle lit les mails d'alerte et en sort les offres : [{poste, entreprise, lieu, site}]."""
-        textes = "\n\n".join(f"=== Mail {m['site']} du {m['date']:%d/%m} : {m['sujet']}\n{m['texte'][:2200]}"
-                              for m in alertes if m.get("date"))
+        # le modèle local n'accepte qu'environ 4 000 tokens en tout : ~9 000 caractères partagés entre les mails
+        alertes = [m for m in alertes if m.get("date")]
+        part = max(700, 9000 // max(1, len(alertes)))
+        textes = "\n\n".join(f"=== Mail {m['site']} du {m['date']:%d/%m} : {m['sujet']}\n{m['texte'][:part]}"
+                              for m in alertes)[:9500]
         consigne = (
             "Voici des e-mails d'alertes d'offres d'emploi. Liste les offres d'emploi qu'ils contiennent, "
             "une par ligne, exactement au format :\nPoste | Entreprise | Lieu\n"
@@ -1870,7 +1873,7 @@ class Aria:
             with concurrent.futures.ThreadPoolExecutor(3) as pool:
                 lus = list(pool.map(lambda r: self._lire_sans_erreur(r["url"]), resultats[:3]))
         for r, page in zip(resultats[:3], lus):
-            pages.append((r, page["texte"][:2500] if page else r["extrait"]))
+            pages.append((r, page["texte"][:1800] if page else r["extrait"]))   # 3 pages : sous la limite du modèle
         t = Table(border_style="cyan", title=f"🌐 {question}", show_header=False)
         t.add_column("n°", justify="right")
         t.add_column("Source")
