@@ -35,7 +35,7 @@ try:
     from PySide6.QtCore import QEventLoop, QObject, QRectF, QSize, Qt, QTimer, Signal, Slot
     from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen,
                                QPixmap, QRadialGradient, QShortcut, QTextCursor)
-    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
+    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                    QFormLayout, QPlainTextEdit, QSlider, QSpinBox, QGridLayout, QHBoxLayout,
                                    QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
                                    QMainWindow, QMenu, QPushButton,
@@ -619,6 +619,19 @@ class DialoguePersonnalite(QDialog):
         self.longueur.setSingleStep(20)
         self.longueur.setValue(ia.get("longueur_max", 200))
         self.longueur.setSuffix(" jetons (≈ mots)")
+        self.longueur.setToolTip("Limite de longueur d'une réponse (le niveau de bavardage peut la relever)")
+        self.bavardage = QComboBox()
+        self.niveaux = [("concise", "Concise — 1 à 3 phrases, la plus rapide"),
+                        ("normale", "Normale — 3 à 5 phrases, elle développe un peu"),
+                        ("bavarde", "Bavarde — un ou deux paragraphes, elle donne son avis")]
+        for _, texte in self.niveaux:
+            self.bavardage.addItem(texte)
+        cles = [c for c, _ in self.niveaux]
+        self.bavardage.setCurrentIndex(cles.index(ia.get("bavardage", "concise"))
+                                       if ia.get("bavardage", "concise") in cles else 0)
+        self.relance = QCheckBox("Elle relance la conversation (finit parfois par une question ou une "
+                                 "remarque sur ce qu'elle sait de toi)")
+        self.relance.setChecked(ia.get("relance", False))
         self.vitesse = QSlider(Qt.Horizontal)
         self.vitesse.setRange(0, 50)   # millisecondes par lettre
         self.vitesse.setValue(round(config.get("vitesse_texte", 0.02) * 1000))
@@ -640,7 +653,9 @@ class DialoguePersonnalite(QDialog):
         formulaire.addRow("", self.tutoiement)
         formulaire.addRow("Son histoire\n(ce qu'elle sait\nd'elle-même)", self.histoire)
         formulaire.addRow("Créativité", ligne(self.creativite, self.etiquette_creativite))
-        formulaire.addRow("Longueur des réponses", self.longueur)
+        formulaire.addRow("Bavardage", self.bavardage)
+        formulaire.addRow("", self.relance)
+        formulaire.addRow("Longueur maximale", self.longueur)
         formulaire.addRow("Vitesse d'écriture", ligne(self.vitesse, self.etiquette_vitesse))
 
         aide = QLabel("Ces réglages restent sur ton deck (~/.config/cyberdeck/reglages_perso.json) et passent "
@@ -678,7 +693,9 @@ class DialoguePersonnalite(QDialog):
                 "tutoiement": self.tutoiement.isChecked(),
                 "histoire": [l.strip() for l in self.histoire.toPlainText().splitlines() if l.strip()],
             },
-            "ia_locale": {"creativite": self.creativite.value() / 100, "longueur_max": self.longueur.value()},
+            "ia_locale": {"creativite": self.creativite.value() / 100, "longueur_max": self.longueur.value(),
+                          "bavardage": self.niveaux[self.bavardage.currentIndex()][0],
+                          "relance": self.relance.isChecked()},
         }
 
 
@@ -1114,7 +1131,11 @@ class FenetreAria(QMainWindow):
         cerveau = self.moteur.cerveau
         cerveau.creativite = nouveaux["ia_locale"]["creativite"]
         cerveau.longueur_max = nouveaux["ia_locale"]["longueur_max"]
+        cerveau.bavardage = nouveaux["ia_locale"]["bavardage"]
+        cerveau.relance = nouveaux["ia_locale"]["relance"]
         dialogue.accept()
+        if not tester:
+            self.moteur.prechauffer()       # nouveau prompt : Ollama le relit d'avance
         self.ecrire(Text("🎭 Personnalité enregistrée (~/.config/cyberdeck/reglages_perso.json).", style="magenta"))
         if tester:
             self.envoyer("Présente-toi en deux phrases, avec ta nouvelle personnalité.")

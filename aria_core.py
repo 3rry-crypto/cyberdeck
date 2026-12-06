@@ -16,6 +16,7 @@ Dépendance : psutil  (sudo apt install python3-psutil)
 import fcntl
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -41,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.40"
+VERSION = "0.41"
 
 
 def utiliser_venv() -> None:
@@ -376,6 +377,23 @@ def salutation() -> str:
 # Niveau 3 : le "cerveau" (modèle de langage local via Ollama)
 # --------------------------------------------------------------------------
 
+JOURS_SEMAINE = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+# Bavardage : (consigne donnée au modèle, jetons de réponse au minimum)
+BAVARDAGE = {
+    "concise": ("Réponds en 1 à 3 phrases courtes.", 200),
+    "normale": ("Réponds en 3 à 5 phrases : développe un peu, avec naturel. Pose au plus UNE question.", 320),
+    "bavarde": ("Tu aimes discuter : réponds en un petit paragraphe (4 à 6 phrases). Donne ton avis, rebondis "
+                "sur ce qu'il vient de dire, avec ta personnalité. Pose au plus UNE question.", 450),
+}
+RELANCE = ("Quand ça s'y prête, termine par UNE question pour relancer la conversation, sur ce qu'il vient "
+           "de dire (ou sur un souvenir utile du contexte, s'il y en a un).")
+GARDE_FOUS = ("N'invente rien sur lui : parle seulement de ce qu'il vient de dire et des souvenirs utiles du "
+              "contexte ; ne devine ni son humeur ni ses projets. Tu ne le vois pas : ne dis jamais qu'il a l'air "
+              "fatigué, content ou autre. Ne commente l'état du deck que s'il le demande "
+              "ou en cas de vrai problème (batterie sous 20 %, température au-dessus de 85 °C). Ne propose de "
+              "lancer un programme que s'il le demande.")
+
+
 class CerveauIndisponible(Exception):
     pass
 
@@ -401,7 +419,10 @@ class Cerveau:
         self.souvenirs = reglages.get("souvenirs", 6)          # échanges retenus
         self.longueur_max = reglages.get("longueur_max", 200)  # tokens par réponse
         self.creativite = reglages.get("creativite", 0.5)      # « temperature » du modèle
-        self.historique: list[dict] = []   # mémoire courte (fil de la conversation)
+        self.bavardage = reglages.get("bavardage", "concise")  # concise / normale / bavarde
+        self.relance = reglages.get("relance", False)          # finit parfois par une question
+        self.budget_historique = reglages.get("budget_historique", 1800)   # jetons de mémoire courte
+        self.historique: list[dict] = []   # mémoire courte (fil de la conversation), TELLE QU'ENVOYÉE
         self.session: list[dict] = []      # toute la session, pour le journal
 
     def _requete(self, chemin: str, donnees: dict | None = None, delai: float = 180) -> dict:
@@ -431,47 +452,38 @@ class Cerveau:
                     f"Essayez : ollama pull {self.modele}")
         return None
 
-    def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict,
+    def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict | None = None,
                        souvenirs_choisis: list[dict] | None = None, journal_vide: bool = True,
                        premiere_activation: str | None = None) -> str:
-        """souvenirs_choisis : les entrées du journal utiles pour CE message
-        (choisies par MemoireLongue.choisir, voir aria_memoire.py)."""
+        """Le prompt système, FIXE pendant toute la conversation : Ollama garde en cache ce qu'il a
+        déjà lu tant que chaque question prolonge exactement la précédente (sur le processeur, relire
+        ce prompt prend ~15 s). Ce qui change à chaque message (heure, état du deck, souvenirs utiles)
+        passe par contexte(), ajouté au début du message. capteurs et souvenirs_choisis sont ignorés
+        ici (gardés pour compatibilité)."""
         programmes = ", ".join(f"{p['nom']} ({p['description']})" for p in config["programmes"])
-        batterie = f"{capteurs['batterie']} %" if capteurs["batterie"] is not None else "non détectée"
         perso = config.get("personnalite", {})
         histoire = " ".join(perso.get("histoire", []))
         for cle, valeur in (("{ia}", config["nom_ia"]), ("{deck}", config["nom_deck"]),
                             ("{utilisateur}", utilisateur)):
             histoire = histoire.replace(cle, valeur)
-
-        # Mémoire à long terme : la date de naissance et les derniers souvenirs
-        souvenirs = ""
-        if premiere_activation:
-            souvenirs += f"Date de ta toute première activation : {date_lisible(premiere_activation)}.\n"
-        if souvenirs_choisis:
-            souvenirs += ("Voici ce que ton journal contient d'utile pour ce message "
-                          "(du plus ancien au plus récent). C'est TOI qui as écrit ces lignes : "
-                          f"« {utilisateur} m'a dit » veut dire qu'il te l'a dit, à toi ; « il » ou "
-                          f"« lui » désigne {utilisateur}. Quand tu lui en parles, dis « tu m'as dit » :\n")
-            souvenirs += "".join(f"- {date_lisible(e['date'])} : {e['resume']}\n" for e in souvenirs_choisis)
-            souvenirs += ("Utilise ces souvenirs naturellement quand c'est pertinent. Si on te parle d'un "
-                          "événement passé qui n'est pas écrit ici, dis franchement que tu ne t'en souviens "
-                          "pas : n'invente jamais un souvenir. "
-                          "Les programmes disponibles ne sont pas des souvenirs.\n")
-        elif journal_vide:
-            souvenirs += "Ton journal est encore vide : tu n'as aucun souvenir de conversations précédentes.\n"
-        else:
-            souvenirs += ("Ton journal ne contient rien d'utile pour ce message. Si on te parle d'un "
-                          "événement passé, dis franchement que tu ne t'en souviens pas.\n")
-
-        # Elle connaît déjà son opérateur dès que son journal a des souvenirs : pas de « enchantée ».
+        naissance = (f"Date de ta toute première activation : {date_lisible(premiere_activation)}.\n"
+                     if premiere_activation else "")
         if journal_vide:
             connaissance = "C'est peut-être votre première vraie conversation. "
+            journal = "Ton journal est encore vide : tu n'as aucun souvenir de conversations précédentes.\n"
         else:
             connaissance = (f"Tu connais déjà bien {utilisateur} : vous vous parlez depuis "
                             f"{'le ' + date_lisible(premiere_activation) if premiere_activation else 'un moment'}. "
                             "Ne te présente pas, ne dis jamais « enchantée » ni « ravie de faire ta connaissance » : "
                             "parle-lui comme à quelqu'un que tu retrouves. ")
+            journal = ("Les « souvenirs utiles » du contexte viennent de ton journal, et c'est TOI qui les as "
+                       f"écrits : « {utilisateur} m'a dit » veut dire qu'il te l'a dit, à toi ; « il » ou « lui » "
+                       f"désigne {utilisateur}. Quand tu lui en parles, dis « tu m'as dit ». Utilise-les "
+                       "naturellement quand c'est pertinent. Si on te parle d'un événement passé qui n'y est "
+                       "pas, dis franchement que tu ne t'en souviens pas : n'invente jamais un souvenir. "
+                       "Les programmes disponibles ne sont pas des souvenirs.\n")
+        longueur, _ = BAVARDAGE.get(self.bavardage, BAVARDAGE["concise"])
+        relance = (RELANCE + " ") if self.relance else ""
         return (
             f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
             f"« {config['nom_deck']} », un ordinateur portable sous Kubuntu au style cyberpunk. "
@@ -480,18 +492,18 @@ class Cerveau:
             f"Ton opérateur s'appelle {utilisateur}. Tu es son guide : {perso.get('caractere', 'calme et serviable')}. "
             f"{connaissance}"
             f"{'Tu le tutoies toujours.' if perso.get('tutoiement', True) else 'Tu le vouvoies toujours.'} "
-            "Réponds TOUJOURS en français correct, en 1 à 3 phrases courtes, sans listes ni mise en forme. "
+            f"Réponds TOUJOURS en français correct. {longueur} Pas de listes ni de mise en forme : "
+            f"tes réponses sont lues à voix haute. {relance}{GARDE_FOUS} "
             "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
             f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
+            f"{naissance}"
             "RÈGLE IMPORTANTE : n'invente jamais de faits sur toi, ton nom, ton créateur, le deck ou "
             "le monde réel. Si on te demande quelque chose que tu ne sais pas, dis-le franchement, "
             "avec un peu d'humour si tu veux.\n"
-            f"{souvenirs}"
-            f"État actuel du deck : processeur {capteurs['cpu']:.0f} %, mémoire {capteurs['ram']:.0f} %, "
-            f"disque {capteurs['disque']:.0f} %, batterie {batterie}, "
-            f"température du processeur {str(capteurs['temperature']) + ' °C' if capteurs['temperature'] is not None else 'inconnue'}, "
-            f"réseau {'connecté' if capteurs['reseau'] else 'hors ligne'}, "
-            f"date et heure {datetime.now():%d/%m/%Y %H:%M}.\n"
+            f"Chaque message de {utilisateur} commence par un [Contexte …] ajouté par le programme (date, "
+            "état du deck, souvenirs utiles) : ce n'est pas lui qui l'a écrit. Sers-t'en seulement si "
+            "c'est utile pour répondre, n'en parle pas sinon, et ne le recopie jamais.\n"
+            f"{journal}"
             f"Programmes disponibles : {programmes}. "
             "Pour en lancer un, l'opérateur doit taper « lancer » suivi du nom. "
             "Commandes utiles : aide, visite, état, programmes, journal, « souvenirs » suivi d'un sujet, "
@@ -502,7 +514,62 @@ class Cerveau:
             "une action (régler, ouvrir, éteindre…) ; si on te le demande, propose la commande."
         )
 
-    def demander_flux(self, question: str, systeme: str) -> Iterator[str]:
+    @staticmethod
+    def contexte(capteurs: dict, souvenirs_choisis: list[dict] | None = None, question: str = "") -> str:
+        """Ce qui change à chaque message, placé au début du message (voir prompt_systeme).
+        Les chiffres du deck seulement si la question en parle ou s'il y a un vrai problème :
+        sinon le petit modèle les commente à tort et à travers."""
+        maintenant = datetime.now()
+        texte = f"[Contexte : {JOURS_SEMAINE[maintenant.weekday()]} {maintenant:%d/%m/%Y %H:%M}."
+        batterie, temperature = capteurs.get("batterie"), capteurs.get("temperature")
+        probleme = ((batterie is not None and batterie < 20) or (temperature is not None and temperature > 85)
+                    or capteurs["cpu"] > 90 or capteurs["ram"] > 90 or capteurs["disque"] > 92
+                    or not capteurs["reseau"])
+        sujet = re.search(r"\b(deck|etat|batterie|processeur|cpu|memoire|ram|disque|temperature|chaud|"
+                          r"reseau|internet|wifi|systeme|ordinateur|machine)\b", normaliser(question))
+        if probleme or sujet:
+            texte += (f" Deck : processeur {capteurs['cpu']:.0f} %, mémoire {capteurs['ram']:.0f} %, "
+                      f"disque {capteurs['disque']:.0f} %, "
+                      f"batterie {f'{batterie} %' if batterie is not None else 'non détectée'}, "
+                      f"température {f'{temperature} °C' if temperature is not None else 'inconnue'}, "
+                      f"réseau {'connecté' if capteurs['reseau'] else 'hors ligne'}.")
+        else:
+            texte += " Deck : tout va bien."
+        if souvenirs_choisis:
+            texte += " Souvenirs utiles : " + " ; ".join(
+                f"{date_lisible(e['date'])} : {e['resume']}" for e in souvenirs_choisis)
+        else:
+            texte += " Aucun souvenir utile pour ce message : ne parle d'aucun souvenir ni d'aucun projet passé."
+        return texte + "]"
+
+    def longueur_reponse(self) -> int:
+        """Jetons maximum : le réglage longueur_max, au moins ce que demande le niveau de bavardage."""
+        return max(self.longueur_max, BAVARDAGE.get(self.bavardage, BAVARDAGE["concise"])[1])
+
+    def _rendu_gemma(self, systeme: str) -> str | None:
+        """Le début de conversation tel que le modèle gemma3 le lit (pour le préchauffer)."""
+        if "gemma3" not in self.modele:
+            return None
+        texte = f"<start_of_turn>user\n{systeme}<end_of_turn>\n"
+        for m in self.historique:
+            role = "model" if m["role"] == "assistant" else "user"
+            texte += f"<start_of_turn>{role}\n{m['content']}<end_of_turn>\n"
+        return texte
+
+    def prechauffer(self, systeme: str) -> bool:
+        """Fait lire à Ollama le prompt système et la mémoire courte AVANT la prochaine question
+        (à lancer dans un fil : ~15 s sur le processeur). La question suivante démarre en ~3 s."""
+        rendu = self._rendu_gemma(systeme)
+        if not rendu or not self.actif:
+            return False
+        try:
+            self._requete("/api/generate", {"model": self.modele, "raw": True, "stream": False,
+                                            "prompt": rendu, "options": {"num_predict": 1}}, delai=300)
+            return True
+        except Exception:
+            return False
+
+    def demander_flux(self, question: str, systeme: str, contexte: str = "") -> Iterator[str]:
         """Pose la question au modèle et renvoie la réponse MORCEAU PAR MORCEAU,
         au fur et à mesure qu'Ollama l'écrit (« stream »).
 
@@ -511,16 +578,18 @@ class Cerveau:
         une réponse annulée en cours de route (Ctrl+C) est oubliée."""
         messages = [{"role": "system", "content": systeme}]
         messages += self.historique
-        messages.append({"role": "user", "content": question})
+        envoye = f"{contexte}\n{question}" if contexte else question
+        messages.append({"role": "user", "content": envoye})
         corps = json.dumps({
             "model": self.modele,
             "messages": messages,
             "stream": True,
-            "options": {"num_predict": self.longueur_max, "temperature": self.creativite},
+            "options": {"num_predict": self.longueur_reponse(), "temperature": self.creativite},
         }).encode("utf-8")
         req = urllib.request.Request(self.adresse + "/api/chat", data=corps,
                                      headers={"Content-Type": "application/json"})
         morceaux: list[str] = []
+        brut: list[str] = []          # exactement ce qu'a écrit le modèle (pour son cache)
         try:
             # delai = attente maximale ENTRE deux morceaux (le chargement du modèle compris)
             with urllib.request.urlopen(req, timeout=180) as rep:
@@ -532,6 +601,7 @@ class Cerveau:
                     if "error" in paquet:
                         raise CerveauIndisponible(f"erreur Ollama : {paquet['error']}")
                     morceau = paquet.get("message", {}).get("content", "")
+                    brut.append(morceau)
                     if morceau:
                         # Pas d'espaces ni de retours à la ligne au tout début de la réponse
                         if not morceaux:
@@ -552,18 +622,30 @@ class Cerveau:
         texte = "".join(morceaux).strip()
         if not texte:
             raise CerveauIndisponible("réponse vide")
-        self._retenir(question, texte)
+        self._retenir(question, texte, envoye, "".join(brut))
 
     def demander(self, question: str, systeme: str) -> str:
         """Même chose que demander_flux, mais renvoie la réponse complète d'un coup."""
         return "".join(self.demander_flux(question, systeme)).strip()
 
-    def _retenir(self, question: str, texte: str) -> None:
-        """Mémoire courte de la conversation + trace de la session pour le journal."""
-        self.historique += [{"role": "user", "content": question},
-                            {"role": "assistant", "content": texte}]
-        self.historique = self.historique[-2 * self.souvenirs:]
+    def _retenir(self, question: str, texte: str, envoye: str | None = None, brut: str | None = None) -> None:
+        """Mémoire courte de la conversation + trace de la session pour le journal.
+        La mémoire courte garde le message tel qu'envoyé (contexte compris) et la réponse telle
+        qu'écrite : la question suivante prolonge alors exactement ce qu'Ollama a en cache."""
+        self.historique += [{"role": "user", "content": envoye or question},
+                            {"role": "assistant", "content": brut or texte}]
+        self._tailler()
         self.session.append({"question": question, "reponse": texte})
+
+    def _tailler(self) -> None:
+        """Taille par blocs : retirer un vieil échange à CHAQUE message casserait le cache à chaque
+        fois ; on en retire plusieurs d'un coup, quand c'est trop long (un seul message lent)."""
+        jetons = lambda: sum(len(m["content"]) for m in self.historique) / 3.2
+        if len(self.historique) <= 2 * self.souvenirs and jetons() <= self.budget_historique:
+            return
+        garder = max(1, self.souvenirs // 2)
+        while self.historique and (len(self.historique) > 2 * garder or jetons() > self.budget_historique / 2):
+            del self.historique[:2]
 
     def oublier(self) -> None:
         self.historique.clear()

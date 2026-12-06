@@ -527,6 +527,21 @@ class Aria:
                              "Je fonctionne en mode simplifié.", style="yellow")
         if self.cerveau_pret:
             self.verifier_memoire_longue()
+            self.prechauffer()
+
+    def systeme_fixe(self) -> str:
+        """Le prompt système, identique d'un message à l'autre (voir Cerveau.prompt_systeme)."""
+        return self.cerveau.prompt_systeme(self.config, self.memoire.get("utilisateur") or "opérateur",
+                                           journal_vide=not self.journal,
+                                           premiere_activation=self.memoire.get("premiere_activation"))
+
+    def prechauffer(self) -> None:
+        """En arrière-plan : Ollama lit d'avance le prompt et la conversation (~15 s sur le processeur),
+        pour que la prochaine réponse commence en quelques secondes. Au démarrage, après le journal,
+        après un changement de personnalité."""
+        if self.cerveau_pret:
+            systeme = self.systeme_fixe()
+            threading.Thread(target=self.cerveau.prechauffer, args=(systeme,), daemon=True).start()
 
     def annoncer_voix(self, probleme_parole: str | None) -> None:
         parole = "en ligne" if probleme_parole is None else f"muette ({probleme_parole})"
@@ -745,12 +760,9 @@ class Aria:
                                 "[dim](Ctrl+C pour annuler)[/]", spinner="dots"):
                 # Mémoire intelligente : seulement les souvenirs utiles pour CE message
                 choisis = self.memoire_longue.choisir(original, self.journal)
-                systeme = self.cerveau.prompt_systeme(
-                    self.config, self.memoire.get("utilisateur") or "opérateur", lire_capteurs(),
-                    souvenirs_choisis=choisis, journal_vide=not self.journal,
-                    premiere_activation=self.memoire.get("premiere_activation"),
-                )
-                flux = self.cerveau.demander_flux(original, systeme)
+                # prompt système fixe (gardé en cache par Ollama) + contexte du moment dans le message
+                flux = self.cerveau.demander_flux(original, self.systeme_fixe(),
+                                                  self.cerveau.contexte(lire_capteurs(), choisis, original))
                 premier = next(flux, None)
             if premier is None:
                 raise CerveauIndisponible("réponse vide")
@@ -3460,6 +3472,7 @@ class Aria:
             self.memoire_longue.ajouter(entree, self.journal)
             self.voix.parler(f"Noté dans mon journal : {resume}", style="dim", brut=True)
         self.cerveau.session.clear()
+        self.prechauffer()          # le résumé a occupé le modèle : on lui refait lire la conversation
 
     def cmd_ecouter(self, phrase: str) -> None:
         """« écoute » : ARIA enregistre le micro, puis traite la phrase

@@ -447,6 +447,14 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.41** : elle répond vite et parle davantage. Le prompt système reste fixe ; l'heure, l'état du deck
+  (seulement s'il en est question ou en cas de problème) et les souvenirs utiles passent dans un
+  « [Contexte…] » au début de chaque message. Ollama garde alors la conversation en cache : la première
+  phrase est dite en 4 à 6 s au lieu de ~20 s (mesuré avec gemma3:4b sur le processeur). Préchauffage en
+  arrière-plan au démarrage et après chaque écriture du journal ; mémoire courte taillée par blocs.
+  Nouveau dans la fenêtre Personnalité (F9) : Bavardage (Concise / Normale / Bavarde) et « Elle relance la
+  conversation » ; par défaut Normale, avec relance (`ia_locale › bavardage`, `relance` dans config.json).
+
 - **v0.40** : encart PARAMÈTRES dans la fenêtre Qt, avec trois boutons. 🎭 Personnalité (F9, comme avant).
   🌐 Web (F11) : tout ce qu'ARIA a consulté (recherches, pages, quand, pourquoi, résultat), par période
   et avec un filtre ; double-clic pour ouvrir la page ; effacer le journal du web après confirmation.
