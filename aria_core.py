@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.47"
+VERSION = "0.47.1"
 
 
 def utiliser_venv() -> None:
@@ -521,7 +521,7 @@ class Cerveau:
 
     def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict | None = None,
                        souvenirs_choisis: list[dict] | None = None, journal_vide: bool = True,
-                       premiere_activation: str | None = None, fiche: str = "") -> str:
+                       premiere_activation: str | None = None, fiche: str = "", jeu: str = "") -> str:
         """Le prompt système, FIXE pendant toute la conversation : Ollama garde en cache ce qu'il a
         déjà lu tant que chaque question prolonge exactement la précédente (sur le processeur, relire
         ce prompt prend ~15 s). Ce qui change à chaque message (heure, état du deck, souvenirs utiles)
@@ -566,6 +566,7 @@ class Cerveau:
             f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
             f"{naissance}"
             f"{fiche}"
+            f"{jeu}"
             "RÈGLE IMPORTANTE : n'invente jamais de faits sur toi, ton nom, ton créateur, le deck ou "
             "le monde réel. Si on te demande quelque chose que tu ne sais pas, dis-le franchement, "
             "avec un peu d'humour si tu veux.\n"
@@ -579,7 +580,10 @@ class Cerveau:
             "« retiens que » suivi d'une information à noter, quitter. "
             "Le programme sait aussi écrire un fichier Markdown dans Documents › ARIA : « fais-moi un md sur "
             "… », « mets ta réponse dans un md », « résume notre discussion dans un md » ; si on te demande "
-            "un document ou un md, propose ces phrases au lieu de dire que tu ne sais pas. "
+            "un document ou un md, propose ces phrases au lieu de dire que tu ne sais pas. Toi, tu ne peux "
+            "PAS écrire de fichier : n'annonce JAMAIS que tu crées, lances, nommes ou as créé un fichier, et "
+            "n'écris pas de commande entre crochets ; dis-lui seulement la phrase à taper (s'il répond « oui » "
+            "juste après ta proposition, le programme écrit le compte rendu de la discussion). "
             "L'opérateur peut aussi te demander de régler le son ou la luminosité, d'ouvrir ses "
             "dossiers, de verrouiller ou d'éteindre l'ordinateur : c'est le programme qui s'en charge, "
             "après sa confirmation. Toi, tu ne peux agir sur rien : ne prétends JAMAIS avoir fait "

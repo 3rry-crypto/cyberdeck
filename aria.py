@@ -562,7 +562,8 @@ class Aria:
         return self.cerveau.prompt_systeme(self.config, utilisateur,
                                            journal_vide=not self.journal,
                                            premiere_activation=self.memoire.get("premiere_activation"),
-                                           fiche=aria_fiche.texte_prompt(utilisateur))
+                                           fiche=aria_fiche.texte_prompt(utilisateur),
+                                           jeu=aria_jeu.personnages_texte(aria_jeu.reglages(self.config)))
 
     def prechauffer(self) -> None:
         """En arrière-plan : Ollama lit d'avance le prompt et la conversation (~15 s sur le processeur),
@@ -728,6 +729,15 @@ class Aria:
         # « remplace Néon Rift par Mana World dans tes souvenirs »
         if re.match(r"(remplace|corrige)\b.+\bpar\b.+\b(dans|de) (tous )?(tes souvenirs|ta memoire|ton journal)$", sans_nom):
             self.cmd_menage_memoire(sans_nom)
+            return
+        # un document md (avant le jeu et les dossiers : « montre-moi le markdown… dans Documents »),
+        # ou « oui » juste après qu'elle a proposé d'en faire un
+        if contient(sans_nom, self.MOTS_DOCUMENT):
+            self.cmd_document(sans_nom)
+            return
+        if self.accepte_document(sans_nom):
+            self.derniere_entree = "résume notre discussion dans un md"
+            self.cmd_document(normaliser(self.derniere_entree))
             return
         # « lance mon jeu », « compile mon jeu », « où en est mon jeu ? », « note pour mon jeu : … »
         # (avant les actions du deck : « lance » y voudrait dire une application)
@@ -2322,7 +2332,18 @@ class Aria:
     MOTS_DOCUMENT = ["un md", "en md", "fichier md", "document md", "un markdown", "en markdown",
                      "fichier markdown", "document markdown", "un fichier markdown", "format markdown",
                      "fais moi un document", "fais un document", "ecris un document", "ecris moi un document",
-                     "redige un document", "redige moi un document", "fais moi une fiche md"]
+                     "redige un document", "redige moi un document", "fais moi une fiche md",
+                     "le md", "le markdown", "ce md", "ce markdown", "du markdown", "un fichier md", "les md"]
+    OUI_DOCUMENT = {"oui", "oui vas y", "vas y", "ok", "d accord", "oui maintenant", "maintenant", "fais le",
+                    "oui fais le", "go", "oui stp", "oui s il te plait", "ok vas y", "oui tout de suite",
+                    "tout de suite", "oui merci", "volontiers", "oui volontiers", "fais le maintenant"}
+
+    def accepte_document(self, phrase: str) -> bool:
+        """« oui » juste après qu'elle a proposé un md : sinon le modèle « fait semblant » de l'écrire."""
+        if phrase.strip() not in self.OUI_DOCUMENT:   # (les « Je le fais ? » se répondent ailleurs)
+            return False
+        session = getattr(self.cerveau, "session", None) or []
+        return bool(session) and re.search(r"\b(md|markdown)\b", session[-1].get("reponse", ""), re.I) is not None
     MOTS_DOC_REPONSE = ["ta reponse", "ta derniere reponse", "ce que tu viens de dire", "ce que tu viens d ecrire"]
     MOTS_DOC_RESUME = ["notre discussion", "notre conversation", "ce qu on a dit", "ce qu on vient de dire",
                        "nos echanges", "la discussion", "la conversation", "cette discussion", "cette conversation"]
@@ -2346,7 +2367,8 @@ class Aria:
                     self.voix.parler("On n'a pas encore discuté dans cette session : rien à résumer.")
                     return
                 titre = f"Discussion du {maintenant:%d/%m/%Y}"
-                consigne = aria_document.consigne_resume(aria_document.conversation(session), utilisateur)
+                echanges = aria_document.conversation(session)
+                consigne = aria_document.consigne_resume(echanges, utilisateur, self.faits_document(echanges))
             else:
                 m = re.search(r"\b(?:sur|à propos d(?:e|u|es|')|a propos d(?:e|u|es|')|au sujet d(?:e|u|es|'))\s*(.+)$",
                               original, re.I)
@@ -2357,8 +2379,9 @@ class Aria:
                                      "dans un md ».")
                     return
                 titre = sujet[:1].upper() + sujet[1:]
-                consigne = aria_document.consigne_sujet(sujet, aria_document.conversation(session, 3000),
-                                                        utilisateur)
+                echanges = aria_document.conversation(session, 3000)
+                consigne = aria_document.consigne_sujet(sujet, echanges, utilisateur,
+                                                        self.faits_document(sujet + "\n" + echanges))
             try:
                 with console.status("[cyan]📝 J'écris le document… (une à deux minutes)[/]", spinner="dots"):
                     texte = aria_document.nettoyer(self._demander_modele(consigne, 700))
@@ -2871,6 +2894,13 @@ class Aria:
             t.add_row("autre copie", f"{w['dossier']} (branche {w['branche']})")
         console.print(t)
         self.voix.parler(aria_jeu.resume(e, aria_jeu.notes(), court=True), brut=True)
+
+    def faits_document(self, texte: str) -> str:
+        """Faits sûrs pour un document qui parle du jeu : personnages, état du dépôt, notes."""
+        jeu = self.contexte_jeu(texte)
+        if not jeu:
+            return ""
+        return aria_jeu.personnages_texte(aria_jeu.reglages(self.config)) + jeu
 
     def contexte_jeu(self, message: str) -> str:
         """L'état réel du jeu pour le modèle, seulement quand le message en parle."""

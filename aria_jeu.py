@@ -27,7 +27,22 @@ from aria_core import DOSSIER_MEMOIRE
 
 FICHIER_NOTES = DOSSIER_MEMOIRE / "notes_jeu.json"
 DEFAUTS = {"nom": "Mana World", "dossier": "", "sous_dossier": "mana-world", "executable": "build/mana",
-           "dossier_build": "build", "cible": "mana"}
+           "dossier_build": "build", "cible": "mana",
+           # les personnages, tels qu'ARIA doit en parler (config.json › jeu › personnages pour changer)
+           "personnages": [
+               "Écho : un personnage MASCULIN (on dit « il », « Écho », jamais « elle »). C'est le guide "
+               "numérique installé dans le cyberdeck du joueur : autrefois un ingénieur de NEXUS qui a conçu "
+               "les cyberdecks, mort trahi, dont la conscience vit dans chaque deck. Il tutoie le joueur. Ce "
+               "n'est PAS ton opérateur : parle de lui à la 3e personne, jamais avec « tu »."]}
+
+
+def personnages_texte(r: dict) -> str:
+    """Pour le prompt fixe d'ARIA : qui sont les personnages du jeu (évite « elle » pour Écho)."""
+    lignes = [p for p in r.get("personnages") or [] if p.strip()]
+    if not lignes:
+        return ""
+    return (f"Les personnages de son jeu {r['nom']} (ce sont des personnages de fiction, pas lui ni toi) :\n"
+            + "\n".join(f"- {p}" for p in lignes) + "\n")
 
 
 class ErreurJeu(Exception):

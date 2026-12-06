@@ -469,6 +469,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
   - « mets ta réponse dans un md » : sa dernière réponse, telle quelle (sans le modèle).
   - « résume notre discussion dans un md » : compte rendu (idées, décisions et choses à faire).
   - Jamais d'écrasement : un nom déjà pris reçoit « -2 », « -3 »…
+- **v0.47.1** : elle faisait semblant d'écrire le md (« je lance la création… ») et « montre-moi le
+  markdown… Documents » ouvrait le dossier. Le md passe maintenant avant le jeu et les dossiers, accepte
+  « le markdown », « ce md »… ; un « oui » juste après sa proposition écrit le compte rendu ; le prompt
+  lui interdit d'annoncer un fichier. Un document qui parle du jeu reçoit les personnages, l'état du
+  dépôt et les notes. Personnages du jeu dans le prompt fixe (config.json › jeu › personnages) :
+  Écho est un homme (« il ») et ce n'est pas toi.
 
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,

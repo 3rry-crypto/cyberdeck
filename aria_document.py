@@ -77,22 +77,28 @@ def conversation(session: list[dict], maxi: int = 5000) -> str:
     return "\n\n".join(reversed(morceaux))
 
 
-def consigne_sujet(sujet: str, echanges: str, utilisateur: str) -> str:
+def _faits(faits: str) -> str:
+    return f"\n\nFaits sûrs (utilise-les s'ils concernent le sujet ; ils priment sur la conversation) :\n{faits}" \
+        if faits.strip() else ""
+
+
+def consigne_sujet(sujet: str, echanges: str, utilisateur: str, faits: str = "") -> str:
     return (
         f"Écris en français un document Markdown sur : « {sujet} », demandé par {utilisateur}.\n"
         "Commence par un titre « # … », puis 2 à 5 sections « ## … » avec des paragraphes courts ou des "
         "listes à puces. N'invente rien de précis (noms, chiffres, dates) que tu ne connais pas : si une "
         "information manque, écris « à compléter ». Réponds SEULEMENT par le document, sans phrase autour."
+        + _faits(faits)
         + (f"\n\nLa conversation récente (utilise-la si elle parle du sujet) :\n{echanges}" if echanges else ""))
 
 
-def consigne_resume(echanges: str, utilisateur: str) -> str:
+def consigne_resume(echanges: str, utilisateur: str, faits: str = "") -> str:
     return (
         f"Voici une conversation entre {utilisateur} (« Lui ») et ARIA, son IA. Écris en français un compte "
         "rendu Markdown : un titre « # … » qui dit de quoi on a parlé, une section « ## Les idées » "
         "(liste à puces), une section « ## Décisions et choses à faire » (liste à puces, « aucune » s'il n'y "
-        "en a pas). Seulement ce qui a été dit, sans rien inventer. Réponds SEULEMENT par le document.\n\n"
-        f"{echanges}")
+        "en a pas). Seulement ce qui a été dit, sans rien inventer. Réponds SEULEMENT par le document."
+        + _faits(faits) + f"\n\nLa conversation :\n{echanges}")
 
 
 def ouvrir(p: Path) -> None:
