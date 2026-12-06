@@ -321,6 +321,49 @@ def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dic
 
 # ---------------------------------------------------------------- la veille
 
+# Catégories surveillées au sujet du mail (et à l'expéditeur), mots normalisés.
+CATEGORIES_MAIL = {
+    "securite": {
+        "nom": "alertes de sécurité",
+        "annonce": "une alerte de sécurité",
+        "mots": ("security alert", "alerte de securite", "alerte securite", "nouvel appareil", "new device",
+                 "trusted device", "appareil de confiance", "nouvelle connexion", "new sign in", "new login",
+                 "sign in attempt", "tentative de connexion", "connexion inhabituelle", "connexion suspecte",
+                 "activite inhabituelle", "activite suspecte", "unusual activity", "suspicious activity",
+                 "mot de passe modifie", "mot de passe a ete modifie", "password changed", "password was changed",
+                 "reinitialisation du mot de passe", "reinitialiser votre mot de passe", "password reset",
+                 "compte bloque", "compte suspendu", "account locked", "account suspended", "acces a votre compte",
+                 "double authentification", "two factor", "2fa"),
+        "exclus": (),
+    },
+    "livraisons": {
+        "nom": "livraisons et achats",
+        "annonce": "un mail de livraison ou d'achat",
+        "mots": ("votre commande", "commande confirmee", "confirmation de commande", "commande n", "commande no",
+                 "order confirmation", "your order", "order shipped", "a ete expedie", "a ete expediee",
+                 "expedie", "expediee", "en cours de livraison", "en cours d acheminement", "livraison prevue",
+                 "sera livre", "a ete livre", "a ete livree", "livre aujourd hui", "votre colis", "colis",
+                 "numero de suivi", "suivi de votre", "shipped", "out for delivery", "delivered", "point relais",
+                 "a retirer", "disponible en relais", "colissimo", "chronopost", "mondial relay", "relais colis",
+                 "ups", "dhl", "dpd", "gls", "recu de paiement", "votre recu", "receipt", "facture", "invoice",
+                 "merci pour votre achat", "merci pour votre commande", "paiement confirme", "paiement accepte"),
+        "exclus": ("livraison gratuite", "livraison offerte", "frais de port offerts", "code promo", "promo",
+                   "soldes", "black friday", "cyber monday", "dans votre panier", "votre panier", "reduction",
+                   "jusqu a", "offre speciale", "derniere chance", "nouveautes", "nouveaute"),
+    },
+}
+
+
+def categorie_du_mail(mail: dict, categorie: str) -> bool:
+    regles = CATEGORIES_MAIL.get(categorie)
+    if not regles:
+        return False
+    texte = " " + normaliser(f"{mail.get('sujet', '')} {mail.get('de', '')} {mail.get('adresse', '')}") + " "
+    if any(f" {m} " in texte for m in regles["exclus"]):
+        return False
+    return any(f" {m} " in texte for m in regles["mots"])
+
+
 class VeilleMail:
     """Regarde les boîtes toutes les N minutes (dans un fil, sans rien bloquer)
     et prépare les annonces des nouveaux mails."""
@@ -375,8 +418,15 @@ class VeilleMail:
             self.en_cours = False
 
     def suivi_correspondant(self, mail: dict) -> str | None:
+        """Le suivi qui concerne ce mail : un expéditeur (« linkedin ») ou une catégorie (« categorie:securite »)."""
         texte = normaliser(f"{mail.get('de', '')} {mail.get('adresse', '')}")
-        return next((s for s in self.suivis if s and s in texte), None)
+        for s in self.suivis:
+            if s.startswith("categorie:"):
+                if categorie_du_mail(mail, s.split(":", 1)[1]):
+                    return s
+            elif s and s in texte:
+                return s
+        return None
 
     def alertes_suivis(self) -> list[str]:
         with self.verrou:

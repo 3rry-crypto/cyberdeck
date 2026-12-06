@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.21.1** : catégories surveillées par sujet : « préviens-moi des alertes de sécurité » (nouvel appareil, connexion, mot de passe…) et « préviens-moi des livraisons et des achats » (commande, colis, expédié, facture… ; les publicités sont écartées).
 - **v0.21** : expéditeurs suivis : « préviens-moi des mails de LinkedIn » (voix + notification à l'arrivée, même annonces coupées), « mes alertes mail », « ne me préviens plus des mails de … » (liste dans memoire.json).
 - **v0.20.9** : ARIA sait qu'elle connaît déjà son opérateur (plus de « enchantée » quand son journal a des souvenirs).
 - **v0.20.8** : trier ses mails par expéditeur ou sujet : « que ceux de Marmiton », « mes mails de la part de Google », « les mails qui parlent de colis » (parmi les non-lus relevés).
