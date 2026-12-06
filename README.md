@@ -447,6 +447,11 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.43.1** : elle ne parle plus de toi à la 3e personne en te répondant (« il m'avait demandé… »).
+  Ses souvenirs, écrits « j3rry m'a dit qu'il… », lui sont donnés réécrits à la 2e personne
+  (« tu m'as dit que tu… », tes mots cités restent entre guillemets). Le résumé du journal ne
+  transforme plus ton « toi » (= ARIA) en « lui ».
+
 - **v0.43** : curiosité plus variée. Les thèmes tournent (jamais celui de la dernière fois, d'abord les
   moins explorés), en alternance avec ses souvenirs ; un souvenir proche des dernières recherches est
   écarté. Elle vise un aspect précis (technique, outil, projet…) au lieu des « dernières nouveautés ».

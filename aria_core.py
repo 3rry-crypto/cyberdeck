@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.43"
+VERSION = "0.43.1"
 
 
 def utiliser_venv() -> None:
@@ -394,6 +394,67 @@ GARDE_FOUS = ("N'invente rien sur lui : parle seulement de ce qu'il vient de dir
               "lancer un programme que s'il le demande.")
 
 
+def _il_vers_tu(verbe: str) -> str:
+    """« il code » → « tu codes », « il était » → « tu étais »… (les cas courants)."""
+    irreguliers = {"a": "as", "est": "es", "va": "vas", "fait": "fais", "peut": "peux", "veut": "veux",
+                   "sait": "sais", "dit": "dis", "doit": "dois", "voit": "vois", "vient": "viens",
+                   "prend": "prends", "met": "mets", "lit": "lis", "écrit": "écris", "connaît": "connais"}
+    v = verbe.lower()
+    if v in irreguliers:
+        return irreguliers[v]
+    if v.endswith("ait") or v.endswith("e") or v.endswith("it"):
+        return verbe[:-1] + "s" if v.endswith("ait") or v.endswith("it") else verbe + "s"
+    return verbe
+
+
+def a_la_deuxieme_personne(resume: str, utilisateur: str) -> str:
+    """Les souvenirs sont écrits par ARIA à la 3e personne (« j3rry m'a dit qu'il code… »).
+    Donnés tels quels, le petit modèle parle ensuite de lui à la 3e personne EN LUI PARLANT
+    (« il m'avait demandé »). On les lui donne donc déjà à la 2e personne :
+    « tu m'as dit que tu codes… ». Les mots cités (« retiens que … ») restent tels quels."""
+    if not utilisateur or not re.match(rf"\s*{re.escape(utilisateur)}\b", resume, re.I):
+        return resume
+    cite = ""
+    m = re.search(r"m'a demandé de retenir\s*:\s*(.*)$", resume, re.I | re.S)
+    if m:                                   # ses propres mots, à la 1re personne : on les garde entre guillemets
+        cite = f"m'as demandé de retenir (ce sont tes mots) : « {m.group(1).strip().rstrip('.')} »."
+        resume = resume[:m.start()]
+        if resume.strip().lower() == utilisateur.lower():
+            resume = "tu "
+    nom = re.escape(utilisateur)
+    t = resume
+    t = re.sub(rf"\b{nom} m'a\b", "tu m'as", t, flags=re.I)
+    t = re.sub(rf"\b{nom} s'est\b", "tu t'es", t, flags=re.I)
+    t = re.sub(rf"\b{nom} a\b", "tu as", t, flags=re.I)
+    # son nom en sujet, seulement en début de phrase (ailleurs : « il s'appelle j3rry »)
+    t = re.sub(rf"(^|[.!?]\s+){nom} (\w+)", lambda x: x.group(1) + "tu " + _il_vers_tu(x.group(2)), t, flags=re.I)
+    # verbes coordonnés : « …et m'a demandé », « , s'est renseigné », « et a écrit »
+    t = re.sub(r"(,|\bet) m'a\b", r"\1 m'as", t)
+    t = re.sub(r"(,|\bet) s'est\b", r"\1 tu t'es", t)
+    t = re.sub(r"(,|\bet) a (\w+)", r"\1 as \2", t)
+    # « qu'il se prononce » → « que tu te prononces », « qu'il lui demande » → « que tu lui demandes »
+    pronoms = {"se": "te ", "s'": "t'", "lui": "lui ", "le": "le ", "la": "la ", "les": "les ",
+               "en": "en ", "y": "y ", "l'": "l'"}
+
+    def qu_il(x):
+        p = x.group(1) or ""
+        return "que tu " + (pronoms[p.strip()] if p else "") + _il_vers_tu(x.group(2))
+    t = re.sub(r"\bqu'il (?:(se |s'|lui |le |la |les |en |y |l')\s*)?(\w+)", qu_il, t)
+    t = re.sub(r"\bs'il\b", "si tu", t)
+    t = re.sub(r"\bil s'appelle\b", "tu t'appelles", t)
+    t = re.sub(r"\bl'(aide|aider|aidera|appeler|écouter)\b", r"t'\1", t)
+    t = re.sub(r"\blui (\w+er)\b", r"te \1", t)            # « lui rappeler » → « te rappeler »
+    t = re.sub(r"\bque lui\b", "que toi", t)
+    t = re.sub(r"\blui-même\b", "toi-même", t)
+    # « m'a demandé de se présenter avec sa personnalité » : c'est ARIA qui se présente
+    t = re.sub(r"\bse présenter\b(.*?)\bsa\b", r"me présenter\1ma", t)
+    t = re.sub(r"\bse présenter\b", "me présenter", t)
+    for a, b in (("son", "ton"), ("sa", "ta"), ("ses", "tes")):
+        t = re.sub(rf"\b{a}\b", b, t)
+    t = (t + cite).strip()
+    return t[:1].upper() + t[1:]
+
+
 class CerveauIndisponible(Exception):
     pass
 
@@ -477,8 +538,9 @@ class Cerveau:
                             "Ne te présente pas, ne dis jamais « enchantée » ni « ravie de faire ta connaissance » : "
                             "parle-lui comme à quelqu'un que tu retrouves. ")
             journal = ("Les « souvenirs utiles » du contexte viennent de ton journal, et c'est TOI qui les as "
-                       f"écrits : « {utilisateur} m'a dit » veut dire qu'il te l'a dit, à toi ; « il » ou « lui » "
-                       f"désigne {utilisateur}. Quand tu lui en parles, dis « tu m'as dit ». Utilise-les "
+                       f"écrits ; ils sont tournés vers lui : « tu m'as dit » = {utilisateur} te l'a dit, à toi. "
+                       f"Tu parles directement à {utilisateur} : dis toujours « tu », ne parle jamais de lui "
+                       "à la 3e personne (pas de « il m'a demandé », pas de « ce qu'il t'a dit »). Utilise-les "
                        "naturellement quand c'est pertinent. Si on te parle d'un événement passé qui n'y est "
                        "pas, dis franchement que tu ne t'en souviens pas : n'invente jamais un souvenir. "
                        "Les programmes disponibles ne sont pas des souvenirs.\n")
@@ -516,7 +578,7 @@ class Cerveau:
 
     @staticmethod
     def contexte(capteurs: dict, souvenirs_choisis: list[dict] | None = None, question: str = "",
-                 decouverte: dict | None = None) -> str:
+                 decouverte: dict | None = None, utilisateur: str = "") -> str:
         """Ce qui change à chaque message, placé au début du message (voir prompt_systeme).
         Les chiffres du deck seulement si la question en parle ou s'il y a un vrai problème :
         sinon le petit modèle les commente à tort et à travers."""
@@ -537,8 +599,9 @@ class Cerveau:
         else:
             texte += " Deck : tout va bien."
         if souvenirs_choisis:
-            texte += " Souvenirs utiles : " + " ; ".join(
-                f"{date_lisible(e['date'])} : {e['resume']}" for e in souvenirs_choisis)
+            texte += (" Souvenirs utiles (« tu » = la personne qui te parle, « je/moi » = toi) : "
+                      + " ; ".join(f"{date_lisible(e['date'])} : {a_la_deuxieme_personne(e['resume'], utilisateur)}"
+                                   for e in souvenirs_choisis))
         else:
             texte += " Aucun souvenir utile pour ce message : ne parle d'aucun souvenir ni d'aucun projet passé."
         if decouverte:
@@ -667,6 +730,10 @@ class Cerveau:
             "Résume-les en UNE ou DEUX phrases factuelles, en français, qui commencent par "
             f"« {utilisateur} m'a ». Cite les sujets concrets (noms, projets, demandes, informations "
             f"que {utilisateur} a données sur lui-même).\n"
+            f"Attention aux personnes : dans ses messages, « je / moi / mon » = {utilisateur}, et "
+            "« tu / toi / ton » = toi, son IA ; dans le résumé, écris donc « moi » ou « je » pour toi "
+            f"(jamais « lui » : « lui » = {utilisateur}). Exemple : « il aura les mêmes goûts que toi » → "
+            f"« {utilisateur} m'a dit qu'il aurait les mêmes goûts que moi ».\n"
             "Interdits : les adjectifs pour le décrire, les sentiments, les suppositions, et tout ce "
             "qui n'est pas écrit dans les messages.\n\n"
             "Exemple de messages :\n- Je m'appelle Léo et je suis en 1re\n- Tu peux m'aider pour "

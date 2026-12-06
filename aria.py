@@ -772,7 +772,8 @@ class Aria:
                 # prompt système fixe (gardé en cache par Ollama) + contexte du moment dans le message
                 flux = self.cerveau.demander_flux(original, self.systeme_fixe(),
                                                   self.cerveau.contexte(lire_capteurs(), choisis, original,
-                                                                        self.decouverte_a_partager()))
+                                                                        self.decouverte_a_partager(),
+                                                                        self.memoire.get("utilisateur") or ""))
                 premier = next(flux, None)
             if premier is None:
                 raise CerveauIndisponible("réponse vide")
