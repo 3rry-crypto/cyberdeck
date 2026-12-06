@@ -49,6 +49,7 @@ from aria_voix import (VOCABULAIRE_DE_BASE, corriger_vocabulaire,
                        DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
                        prononciation_utilisateur)
 import aria_agenda
+import aria_etat
 import aria_mail
 import aria_meteo
 import aria_rappels
@@ -282,6 +283,11 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            (["mon vpn", "le vpn", "vpn", "mon adresse ip", "mon ip", "adresse ip", "ip publique",
+              "ou suis je localise", "suis je protege", "ma localisation", "je suis localise"], self.cmd_vpn),
+            (["appareils connectes", "mes appareils", "objets connectes", "batterie du casque",
+              "batterie de mon casque", "batterie de mes ecouteurs", "batterie de ma souris",
+              "batterie de ma manette", "batterie des ecouteurs", "batterie de mon clavier"], self.cmd_appareils),
             (["quitter", "au revoir", "bye", "exit", "eteins toi"], self.cmd_quitter),
             (["ecoute", "ecoute moi"], self.cmd_ecouter),
             (["tais toi", "silence", "chut", "coupe ta voix", "voix off"], self.cmd_taire),
@@ -1335,6 +1341,36 @@ class Aria:
                       f"{j['pluie']} %" if j["pluie"] is not None else "")
         console.print(t)
         self.voix.parler(aria_meteo.bulletin(d, ville["nom"], jour))
+
+    def cmd_vpn(self, _phrase: str) -> None:
+        """« mon vpn », « mon adresse ip », « où suis-je localisé ? »"""
+        vpns = aria_etat.vpn_actifs()
+        with console.status("[cyan]🌐 Je regarde ton adresse publique…[/]", spinner="dots"):
+            ip = aria_etat.IPPublique().lire(vpns, force=True)
+        if vpns:
+            texte = "Ton VPN est actif : " + ", ".join(v["nom"] for v in vpns) + "."
+        else:
+            texte = "Aucun VPN n'est actif : les sites voient ta vraie adresse."
+        if ip:
+            lieu = ", ".join(x for x in (ip.get("ville"), ip.get("pays")) if x)
+            texte += f" Ton adresse publique est {ip.get('ip')}, localisée à {lieu}"
+            texte += f", chez {ip['fournisseur']}." if ip.get("fournisseur") else "."
+        else:
+            texte += " Je n'arrive pas à connaître ton adresse publique (pas d'internet ?)."
+        self.voix.parler(texte, style=COULEUR_OK if vpns else "yellow", brut=True)
+
+    def cmd_appareils(self, _phrase: str) -> None:
+        """« mes appareils connectés », « batterie de mon casque »"""
+        bt = aria_etat.bluetooth()
+        if not bt["allume"]:
+            self.voix.parler("Le Bluetooth est éteint : aucun appareil connecté.", brut=True)
+            return
+        if not bt["appareils"]:
+            self.voix.parler("Aucun appareil Bluetooth n'est connecté.", brut=True)
+            return
+        morceaux = [a["nom"] + (f", batterie à {a['batterie']} %" if a["batterie"] is not None else "")
+                    for a in bt["appareils"]]
+        self.voix.parler("Connecté en Bluetooth : " + " ; ".join(morceaux) + ".", brut=True)
 
     def cmd_agenda(self, phrase: str) -> None:
         """« mon agenda », « qu'est-ce que j'ai demain ? », « mon prochain rendez-vous »… (iCloud, lecture seule)."""

@@ -14,6 +14,7 @@
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
 | `aria_qt.py` | Interface graphique (Qt) avec visage animé, réutilise `aria.py` |
+| `aria_etat.py` | État détaillé : VPN, IP publique et localisation, Wi-Fi, débit, disques, Bluetooth et batteries, son |
 | `aria_agenda.py` | Lecture de l'agenda iCloud (CalDAV, lecture seule) |
 | `configurer_agenda.py` | Donne à ARIA l'accès à l'agenda iCloud (identifiant Apple + mot de passe pour app) |
 | `config.json` | Personnalité, programmes, visite, connaissances |
@@ -49,6 +50,13 @@ les yeux clignent, un halo magenta pulse quand ARIA réfléchit. Sans portraits,
 holographique simple est dessiné à la place.
 
 `./demarrage.sh --qt` la lance à l'ouverture de session (sans terminal).
+
+**État du deck en onglets** : SYSTÈME (capteurs, autonomie, programme le plus gourmand, débit),
+VPN (actif ou non, IP publique, lieu et fournisseur vus par internet, Wi-Fi et signal, IP locale),
+DISQUES (chaque partition et la clé USB, place libre) et BLUETOOTH (objets connectés et leur batterie,
+sortie son et volume). Un ⚠ s'affiche sur l'onglet s'il faut y jeter un œil (pas de VPN, disque plein,
+batterie d'un appareil faible). L'adresse publique vient d'ipinfo.io, au plus toutes les 5 minutes.
+À la voix : « mon VPN », « mon adresse IP », « batterie de mon casque », « mes appareils connectés ».
 
 **Personnalité (F9)** : son nom, son caractère, tutoiement ou vouvoiement, son histoire (une phrase par
 ligne, `{ia}`, `{utilisateur}`, `{deck}`), sa créativité, la longueur de ses réponses et la vitesse
@@ -341,6 +349,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.23** : état du deck en onglets (système, VPN, disques, Bluetooth) avec IP publique et localisation, Wi-Fi, débit, partitions, objets Bluetooth et leurs batteries, sortie son ; commandes « mon VPN » et « batterie de mon casque ».
 - **v0.22** : agenda iCloud en lecture seule (`aria_agenda.py`, `configurer_agenda.py`, « mon agenda », « demain », « prochain rendez-vous », annonce du jour) ; éditeur de personnalité dans l'interface Qt (F9), réglages dans `~/.config/cyberdeck/reglages_perso.json` ; créativité du modèle réglable.
 - **v0.21.1** : catégories surveillées par sujet : « préviens-moi des alertes de sécurité » (nouvel appareil, connexion, mot de passe…) et « préviens-moi des livraisons et des achats » (commande, colis, expédié, facture… ; les publicités sont écartées).
 - **v0.21** : expéditeurs suivis : « préviens-moi des mails de LinkedIn » (voix + notification à l'arrivée, même annonces coupées), « mes alertes mail », « ne me préviens plus des mails de … » (liste dans memoire.json).

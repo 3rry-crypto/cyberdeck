@@ -38,7 +38,7 @@ try:
                                    QFormLayout, QPlainTextEdit, QSlider, QSpinBox, QGridLayout, QHBoxLayout,
                                    QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
                                    QMainWindow, QMenu, QPushButton,
-                                   QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
+                                   QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget,
                                    QTextBrowser, QVBoxLayout, QWidget)
 except ImportError:
     raise SystemExit("Il manque Qt pour Python : sudo apt install python3-pyside6.qtwidgets "
@@ -50,6 +50,7 @@ from rich.text import Text
 
 import aria
 import aria_core
+import aria_etat
 
 DOSSIER_VISAGE = Path.home() / ".local" / "share" / "cyberdeck" / "visage"
 TEXTE, CAPTEURS, SAUVER = "texte", "capteurs", "sauver"
@@ -121,6 +122,34 @@ def vers_html(objet, largeur: int | None = None) -> str:
 # --------------------------------------------------------------------------
 # Pont entre le moteur d'ARIA (fil séparé) et la fenêtre
 # --------------------------------------------------------------------------
+
+def _esp(texte: str, largeur: int) -> str:
+    """Aligne une étiquette en police fixe (espaces insécables)."""
+    return html.escape(texte).ljust(largeur).replace(" ", "&nbsp;")
+
+
+def ligne_html(etiquette: str, valeur: str, couleur: str = TEXTE_DEFAUT) -> str:
+    return f'<b>{_esp(etiquette, 10)}</b> <span style="color:{couleur}">{valeur}</span>'
+
+
+def barre_html(pourcent: float | None, largeur: int = 12, inverse: bool = False) -> str:
+    """━━━━╺━━━ colorée : vert, jaune, rouge (inverse : une batterie basse est rouge)."""
+    if pourcent is None:
+        return '<span style="color:#5f7f8f">?</span>'
+    v = max(0.0, min(100.0, pourcent))
+    critique = (100 - v) if inverse else v
+    couleur = VERT if critique < 70 else JAUNE if critique < 88 else ROUGE
+    plein = round(v / 100 * largeur)
+    return (f'<span style="color:{couleur}">{"━" * plein}</span>'
+            f'<span style="color:#2a3440">{"━" * (largeur - plein)}</span>')
+
+
+def signal_html(signal: int) -> str:
+    barres = "▂▄▆█"
+    n = 4 if signal >= 75 else 3 if signal >= 50 else 2 if signal >= 25 else 1
+    return (f'<span style="color:{VERT if n >= 3 else JAUNE}">{barres[:n]}</span>'
+            f'<span style="color:#2a3440">{barres[n:]}</span>')
+
 
 class Pont(QObject):
     """Fait exécuter une fonction dans le fil de la fenêtre (Qt l'exige pour l'affichage)."""
@@ -731,6 +760,12 @@ QListWidget {{ background: {FOND}; color: {TEXTE_DEFAUT}; border: 1px solid #1e6
 QListWidget::item {{ border-radius: 6px; }}
 QListWidget::item:hover {{ background: #0d1a26; }}
 QListWidget::item:selected {{ background: #1e6f86; color: white; }}
+QTabWidget::pane {{ background: #0a121c; border: 1px solid {MAGENTA}; border-radius: 6px; padding: 6px; }}
+QTabWidget#onglets QLabel {{ background: transparent; }}
+QTabBar::tab {{ background: #0d1a26; color: #7f9fb0; padding: 4px 8px; margin-right: 2px;
+               border-top-left-radius: 4px; border-top-right-radius: 4px; font-size: 10px; font-weight: bold; }}
+QTabBar::tab:selected {{ background: #1a1030; color: {MAGENTA}; }}
+QTabBar::tab:hover {{ color: white; }}
 QHeaderView::section {{ background: #0d1a26; color: {CYAN}; border: none; padding: 4px; }}
 QScrollBar:vertical {{ background: {FOND}; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #1e6f86; border-radius: 4px; min-height: 30px; }}
@@ -813,10 +848,24 @@ class FenetreAria(QMainWindow):
         # droite : état, bilan, programmes
         droite = QVBoxLayout()
         droite.addWidget(self._titre_encart("ÉTAT DU DECK"))
-        self.etat = QLabel("Lecture des capteurs…", objectName="etat")
-        self.etat.setProperty("class", "encart")
-        self.etat.setFont(QFont("DejaVu Sans Mono", 10))
-        droite.addWidget(self.etat)
+        self.onglets = QTabWidget(objectName="onglets")
+        self.pages = {}
+        for cle, titre in (("systeme", "SYSTÈME"), ("vpn", "VPN"), ("disques", "DISQUES"),
+                           ("bluetooth", "BLUETOOTH")):
+            page = QLabel("Lecture…")
+            page.setFont(QFont("DejaVu Sans Mono", 10))
+            page.setTextFormat(Qt.RichText)
+            page.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            page.setWordWrap(True)
+            page.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.pages[cle] = page
+            self.onglets.addTab(page, titre)
+        self.etat = self.pages["systeme"]
+        self.details = {}
+        self.debit = aria_etat.Debit()
+        self.ip_publique = aria_etat.IPPublique()
+        self.details_en_cours = False
+        droite.addWidget(self.onglets)
         self.titre_bilan = self._titre_encart("BILAN")
         droite.addWidget(self.titre_bilan)
         self.bilan = QLabel("…", objectName="bilan")
@@ -875,6 +924,9 @@ class FenetreAria(QMainWindow):
         self._tic_horloge()
         self.minuterie_capteurs = QTimer(self, timeout=self.rafraichir_capteurs)
         self.minuterie_capteurs.start(2000)
+        self.minuterie_details = QTimer(self, timeout=self.rafraichir_details)
+        self.minuterie_details.start(10000)
+        QTimer.singleShot(500, self.rafraichir_details)
         self.saisie.setFocus()
 
     def _titre_encart(self, texte: str) -> QLabel:
@@ -1108,7 +1160,18 @@ class FenetreAria(QMainWindow):
         threading.Thread(target=travail, daemon=True).start()
 
     def afficher_capteurs(self, c: dict, points: list[dict]) -> None:
-        self.etat.setText(vers_html(aria.tableau_etat(c, largeur_barre=14, compact=True), 44))
+        texte = vers_html(aria.tableau_etat(c, largeur_barre=14, compact=True), 44)
+        d = self.details
+        extra = []
+        if d.get("autonomie"):
+            extra.append(ligne_html("Autonomie", f"≈ {d['autonomie']}", JAUNE))
+        if d.get("gourmand"):
+            nom, pct, mo = d["gourmand"]
+            extra.append(ligne_html("Gourmand", f"{html.escape(nom)} ({aria_etat.taille(mo * 2**20)}, {pct:.0f} %)"))
+        if d.get("debit"):
+            bas, haut = d["debit"]
+            extra.append(ligne_html("Débit", f"↓ {aria_etat.debit_lisible(bas)}  ↑ {aria_etat.debit_lisible(haut)}"))
+        self.etat.setText(texte + ("<br>" + "<br>".join(extra) if extra else ""))
         actif = self.moteur.surveillance.active
         self.bilan.setVisible(actif)
         self.titre_bilan.setVisible(actif)
@@ -1117,6 +1180,91 @@ class FenetreAria(QMainWindow):
         self.bilan.setProperty("niveau", {"yellow": "attention", "red": "critique"}.get(couleur, "ok"))
         self.bilan.style().unpolish(self.bilan)
         self.bilan.style().polish(self.bilan)
+
+    # -- détails du deck (VPN, disques, Bluetooth), toutes les 10 secondes -------
+    def rafraichir_details(self) -> None:
+        if self.details_en_cours:
+            return
+        self.details_en_cours = True
+
+        def travail():
+            try:
+                vpns = aria_etat.vpn_actifs()
+                d = {"vpns": vpns, "wifi": aria_etat.wifi(), "ip_locale": aria_etat.ip_locale(),
+                     "debit": self.debit.lire(), "ip": self.ip_publique.lire(vpns),
+                     "disques": aria_etat.stockage(), "bluetooth": aria_etat.bluetooth(),
+                     "audio": aria_etat.sortie_audio(), "autonomie": aria_etat.autonomie(),
+                     "gourmand": aria_etat.plus_gourmand()}
+                self.depuis_moteur(self.afficher_details, d)
+            finally:
+                self.details_en_cours = False
+
+        threading.Thread(target=travail, daemon=True).start()
+
+    def afficher_details(self, d: dict) -> None:
+        self.details = d
+        # VPN et réseau
+        lignes = []
+        if d["vpns"]:
+            for v in d["vpns"]:
+                lignes.append(ligne_html("VPN", f"● ACTIF — {html.escape(v['nom'])} ({v['type']})", VERT))
+        else:
+            lignes.append(ligne_html("VPN", "● AUCUN — ton adresse est visible", ROUGE))
+        ip = d.get("ip")
+        if ip:
+            lieu = ip.get("ville") or ip.get("region") or "?"
+            lignes.append(ligne_html("IP publique", html.escape(ip.get("ip") or "?"), CYAN))
+            lignes.append(ligne_html("Lieu vu", f"{html.escape(lieu)} ({html.escape(ip.get('pays') or '?')})"))
+            if ip.get("fournisseur"):
+                lignes.append(ligne_html("Fournisseur", html.escape(ip["fournisseur"])))
+        else:
+            lignes.append(ligne_html("IP publique", "inconnue (pas d'internet ?)", JAUNE))
+        w = d.get("wifi")
+        if w:
+            lignes.append(ligne_html("Wi-Fi", f"{html.escape(w['ssid'])} {signal_html(w['signal'])} {w['signal']} %"))
+            lignes.append(ligne_html("", f"{html.escape(w['securite'])} · {html.escape(w['debit'])}", "#8fa8b8"))
+        if d.get("ip_locale"):
+            lignes.append(ligne_html("IP locale", d["ip_locale"]))
+        bas, haut = d["debit"]
+        lignes.append(ligne_html("Débit", f"↓ {aria_etat.debit_lisible(bas)}  ↑ {aria_etat.debit_lisible(haut)}"))
+        self.pages["vpn"].setText("<br>".join(lignes))
+        self.onglets.setTabText(1, "🔒 VPN" if d["vpns"] else "⚠ VPN")
+
+        # disques
+        lignes = []
+        for x in d["disques"]:
+            nom = ("⏏ " if x["amovible"] else "") + x["nom"]
+            lignes.append(f'<b>{html.escape(nom)}</b> <span style="color:#6f8fa0">{html.escape(x["type"])} · '
+                          f'{x["total"] / 2**30:.0f} Go</span>')
+            lignes.append(f'{barre_html(x["pourcent"], 10)} {x["pourcent"]:.0f} % · '
+                          f'<span style="color:{ROUGE if x["libre"] < 2**30 else TEXTE_DEFAUT}">'
+                          f'{aria_etat.taille(x["libre"])} libres</span>')
+        self.pages["disques"].setText("<br>".join(lignes) or "Aucun disque lu.")
+        plein = any(x["pourcent"] >= 95 for x in d["disques"])
+        self.onglets.setTabText(2, "⚠ DISQUES" if plein else "DISQUES")
+
+        # Bluetooth et audio
+        bt = d["bluetooth"]
+        lignes = []
+        if not bt["present"]:
+            lignes.append(ligne_html("Bluetooth", "absent", "#6f8fa0"))
+        elif not bt["allume"]:
+            lignes.append(ligne_html("Bluetooth", "○ éteint", "#6f8fa0"))
+        else:
+            lignes.append(ligne_html("Bluetooth", f"● allumé · {len(bt['appareils'])} connecté(s)", CYAN))
+            for a in bt["appareils"]:
+                lignes.append(f'{a["icone"]} <b>{html.escape(a["nom"])}</b>')
+                if a["batterie"] is not None:
+                    lignes.append(f'&nbsp;&nbsp;🔋 {barre_html(a["batterie"], 12, inverse=True)} {a["batterie"]} %')
+        audio = d.get("audio")
+        if audio:
+            vol = "muet" if audio["muet"] else f"{audio['volume']} %"
+            lignes.append("")
+            lignes.append(ligne_html("Son", html.escape(audio["nom"])))
+            lignes.append(ligne_html("Volume", f"{barre_html(audio['volume'] or 0, 12)} {vol}"))
+        self.pages["bluetooth"].setText("<br>".join(lignes))
+        batteries = [a["batterie"] for a in bt["appareils"] if a["batterie"] is not None]
+        self.onglets.setTabText(3, "⚠ BLUETOOTH" if batteries and min(batteries) <= 15 else "BLUETOOTH")
 
     # -- saisie et actions -------------------------------------------------------
     def saisie_envoyee(self) -> None:
