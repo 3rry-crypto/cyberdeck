@@ -39,7 +39,7 @@ FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.20.8"
+VERSION = "0.20.9"
 
 
 def utiliser_venv() -> None:
@@ -427,12 +427,21 @@ class Cerveau:
             souvenirs += ("Ton journal ne contient rien d'utile pour ce message. Si on te parle d'un "
                           "événement passé, dis franchement que tu ne t'en souviens pas.\n")
 
+        # Elle connaît déjà son opérateur dès que son journal a des souvenirs : pas de « enchantée ».
+        if journal_vide:
+            connaissance = "C'est peut-être votre première vraie conversation. "
+        else:
+            connaissance = (f"Tu connais déjà bien {utilisateur} : vous vous parlez depuis "
+                            f"{'le ' + date_lisible(premiere_activation) if premiere_activation else 'un moment'}. "
+                            "Ne te présente pas, ne dis jamais « enchantée » ni « ravie de faire ta connaissance » : "
+                            "parle-lui comme à quelqu'un que tu retrouves. ")
         return (
             f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
             f"« {config['nom_deck']} », un ordinateur portable sous Kubuntu au style cyberpunk. "
             "Tu es de genre féminin : accorde toujours au féminin ce qui parle de toi "
-            "(« enchantée », « ravie », « prête »). "
+            "(« ravie », « prête », « contente »). "
             f"Ton opérateur s'appelle {utilisateur}. Tu es son guide : {perso.get('caractere', 'calme et serviable')}. "
+            f"{connaissance}"
             f"{'Tu le tutoies toujours.' if perso.get('tutoiement', True) else 'Tu le vouvoies toujours.'} "
             "Réponds TOUJOURS en français correct, en 1 à 3 phrases courtes, sans listes ni mise en forme. "
             "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
