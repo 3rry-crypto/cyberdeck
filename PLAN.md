@@ -54,7 +54,7 @@ PAS changer.
 1. **Une recherche fiable, à toi** : installer **SearXNG** sur le deck (moteur de recherche libre,
    dans Docker, sans compte ni clé). ARIA l'interroge en local (`http://127.0.0.1:8888`), il interroge
    lui-même plusieurs moteurs. Plus de blocage anti-robot, et rien ne part chez un tiers en ton nom.
-   DuckDuckGo reste en secours. *(À décider : SearXNG, ou une clé gratuite Brave Search.)*
+   DuckDuckGo reste en secours. **Décidé le 06/12/2026 : SearXNG** (Brave Search écarté : compte et clé).
 2. **Lire les pages longues** : résumé par morceaux (chaque morceau résumé, puis les résumés
    rassemblés), pour ne plus rien couper à cause de la limite du modèle.
 3. **Journal du web** : chaque site lu est noté dans `~/.config/cyberdeck/web.jsonl` (date, adresse,
