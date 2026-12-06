@@ -20,7 +20,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from html.parser import HTMLParser
 
 AGENT = "ARIA-cyberdeck/1.0 (assistant personnel, lecture seule)"
@@ -40,6 +42,68 @@ class ErreurWeb(Exception):
     pass
 
 
+# ---------------------------------------------------------------- journal du web
+# Chaque accès au web (page, recherche, flux) est noté, une ligne JSON par accès, dans
+# ~/.config/cyberdeck/web.jsonl : date, adresse, pourquoi (la demande de l'utilisateur), résultat.
+# Jamais le contenu des pages. Le fichier reste sur le deck.
+
+JOURNAL = Path.home() / ".config" / "cyberdeck" / "web.jsonl"
+JOURNAL_ACTIF = True
+JOURNAL_MAXI = 2 * 2**20       # au-delà de 2 Mo, on garde la moitié la plus récente
+POURQUOI = ""                  # la demande en cours, posée par ARIA avant chaque commande
+
+
+def journaliser(url: str, resultat: str, octets: int = 0) -> None:
+    if not JOURNAL_ACTIF:
+        return
+    try:
+        p = urllib.parse.urlsplit(url)
+        if p.hostname in ("127.0.0.1", "localhost", "::1"):         # SearXNG local : on note la recherche
+            q = urllib.parse.parse_qs(p.query).get("q", [""])[0]
+            entree = {"type": "recherche", "adresse": f"SearXNG : {q}", "site": "SearXNG (sur le deck)"}
+        else:
+            entree = {"type": "page", "adresse": url, "site": domaine(url)}
+        entree = {"date": datetime.now().isoformat(timespec="seconds"), **entree,
+                  "pourquoi": POURQUOI[:200], "resultat": resultat, "octets": octets}
+        JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+        with JOURNAL.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entree, ensure_ascii=False) + "\n")
+        if JOURNAL.stat().st_size > JOURNAL_MAXI:
+            lignes = JOURNAL.read_text(encoding="utf-8").splitlines(keepends=True)
+            JOURNAL.write_text("".join(lignes[len(lignes) // 2:]), encoding="utf-8")
+    except OSError:
+        pass                    # le journal ne doit jamais empêcher de lire une page
+
+
+def lire_journal(depuis: datetime | None = None, jusqua: datetime | None = None) -> list[dict]:
+    """Les accès notés entre deux dates (les plus anciens d'abord)."""
+    entrees = []
+    try:
+        lignes = JOURNAL.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for ligne in lignes:
+        try:
+            e = json.loads(ligne)
+            quand = datetime.fromisoformat(e["date"])
+        except (ValueError, KeyError):
+            continue
+        if (depuis is None or quand >= depuis) and (jusqua is None or quand < jusqua):
+            e["quand"] = quand
+            entrees.append(e)
+    return entrees
+
+
+def effacer_journal() -> int:
+    """Vide le journal du web. -> nombre d'accès effacés."""
+    n = len(lire_journal())
+    try:
+        JOURNAL.unlink()
+    except OSError:
+        pass
+    return n
+
+
 def telecharger(url: str, delai: int = 10) -> tuple[str, str]:
     """(texte, url finale). Refuse ce qui n'est pas du texte et ce qui n'est pas http(s)."""
     if not re.match(r"^https?://", url, re.I):
@@ -49,13 +113,17 @@ def telecharger(url: str, delai: int = 10) -> tuple[str, str]:
         with urllib.request.urlopen(req, timeout=delai) as r:
             genre = (r.headers.get("Content-Type") or "").lower()
             if genre and not any(genre.startswith(t) for t in TYPES_LUS):
+                journaliser(url, "refusé (pas du texte)")
                 raise ErreurWeb(f"ce n'est pas une page de texte ({genre.split(';')[0]})")
             brut = r.read(TAILLE_MAX + 1)[:TAILLE_MAX]
             jeu = r.headers.get_content_charset() or "utf-8"
+            journaliser(url, "lu", len(brut))
             return brut.decode(jeu, "replace"), r.geturl()
     except urllib.error.HTTPError as e:
+        journaliser(url, f"erreur {e.code}")
         raise ErreurWeb(f"le site a répondu {e.code}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        journaliser(url, "injoignable")
         raise ErreurWeb(f"site injoignable ({getattr(e, 'reason', e)})") from e
 
 

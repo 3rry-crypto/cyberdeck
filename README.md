@@ -441,6 +441,11 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.31** : journal du web. Chaque page lue, recherche ou flux est noté dans
+  `~/.config/cyberdeck/web.jsonl` (date, site, pourquoi, résultat ; jamais le contenu).
+  « qu'as-tu consulté aujourd'hui ? » (ou hier, cette semaine, tout), « efface le journal du web ».
+  Se coupe avec `"journal": false` dans la section `web` de `config.json`.
+
 - **v0.30** : pages longues. ARIA lit jusqu'à 40 000 caractères ; pour une question (lien collé ou
   recherche), elle garde les passages qui en parlent au lieu du seul début ; « résume <lien> » résume
   le plan de la page ; « résume en détail <lien> » la lit par morceaux (plus lent).

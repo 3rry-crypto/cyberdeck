@@ -49,7 +49,7 @@ PAS changer.
   rabat sur Wikipédia. On ne contourne pas ce blocage.
 - Le modèle local (gemma3:4b) ne lit qu'environ 4 000 tokens à la fois (réglé en v0.30 : passages
   choisis ou plan de la page, voir l'étape 2).
-- Aucune trace des sites consultés.
+- Aucune trace des sites consultés (réglé en v0.31 : journal du web, voir l'étape 3).
 
 ### Le plan, par étapes
 1. ✅ **FAIT (v0.29)** — **Une recherche fiable, à toi** : installer **SearXNG** sur le deck (moteur de recherche libre,
@@ -61,8 +61,11 @@ PAS changer.
    le plan de la page (intro, titres, première phrase des paragraphes) en un seul passage du modèle
    (~ 1 min 30). « Résume en détail » → lecture par morceaux, 4 au plus (~ 4 min : le modèle tourne
    sur le processeur, sans carte graphique).
-3. **Journal du web** : chaque site lu est noté dans `~/.config/cyberdeck/web.jsonl` (date, adresse,
-   pourquoi). Commande « qu'as-tu consulté aujourd'hui ? ». C'est le « niveau 4 : internet surveillé ».
+3. ✅ **FAIT (v0.31)** — **Journal du web** : chaque accès (page, recherche, flux, réussi ou non) est noté
+   dans `~/.config/cyberdeck/web.jsonl` (date, adresse, pourquoi = ta demande, résultat ; jamais le
+   contenu ; 2 Mo max). « qu'as-tu consulté aujourd'hui ? », « … hier / cette semaine / tout »,
+   « efface le journal du web » (confirmé). Coupable dans `config.json` (web › journal).
+   C'est le « niveau 4 : internet surveillé ». La météo (Open-Meteo) et l'agenda iCloud n'y sont pas.
 4. **Liste de sites** : sites interdits (`config.json`, section web) et, si tu veux, mode « demander
    avant un site inconnu » (aujourd'hui : « lire sans demander », ton choix).
 5. **Nouvelles lectures utiles**

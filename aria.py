@@ -271,6 +271,7 @@ class Aria:
         self.actif = True
         self.cerveau = Cerveau(self.config.get("ia_locale", {}))
         self.cerveau_pret = False
+        aria_web.JOURNAL_ACTIF = self.config.get("web", {}).get("journal", True)   # web.jsonl
         self.journal = charger_journal()
         self.memoire_longue = MemoireLongue(self.cerveau, self.config.get("ia_locale", {}))
         # Journal en cours de route : un résumé tous les N échanges avec le modèle
@@ -289,6 +290,13 @@ class Aria:
         # Intentions "dynamiques" : réponses calculées à partir du système.
         # Ordre = priorité. (mots-clés, fonction)
         self.intentions = [
+            # avant « internet » (réseau), « journal » (souvenirs) et « efface » : le journal du web
+            (["qu as tu consulte", "qu est ce que tu as consulte", "tu as consulte quoi",
+              "sites consultes", "sites que tu as consultes", "pages consultees",
+              "historique web", "historique du web", "historique internet", "historique de navigation",
+              "journal du web", "journal web", "journal internet", "tu es allee sur quels sites",
+              "tu as lu quels sites", "qu as tu lu sur internet", "qu as tu regarde sur internet"],
+             self.cmd_journal_web),
             (["sauvegarde", "sauvegarder", "sauvegardes", "backup", "copie de securite"], self.cmd_sauvegarde),
             (["nettoie le", "nettoie la", "nettoie tout", "vide la corbeille", "vider la corbeille",
               "vide le cache", "vide les caches", "nettoyer le", "nettoyer tout"], self.cmd_nettoyer),
@@ -575,7 +583,7 @@ class Aria:
         "cmd_resumer_mail", "cmd_lire_mail", "cmd_mails", "cmd_meteo", "cmd_sante_batterie", "cmd_bilan",
         "cmd_etat", "cmd_batterie", "cmd_temperature", "cmd_ram", "cmd_disque", "cmd_reseau", "cmd_heure",
         "cmd_date", "cmd_recherche_web", "cmd_briefing", "cmd_actualites", "cmd_wikipedia", "cmd_effacer",
-        "cmd_mon_nom"}
+        "cmd_mon_nom", "cmd_journal_web"}
 
     def vocabulaire_commandes(self) -> set[str]:
         """Les mots que les commandes reconnaissent, pour rapprocher les coquilles."""
@@ -604,7 +612,7 @@ class Aria:
                                     self.cmd_arnaque, self.cmd_expediteurs, self.cmd_desabonner, self.cmd_mails_suivis,
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
-                                    self.cmd_recherche_web, self.cmd_agenda,
+                                    self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -640,6 +648,8 @@ class Aria:
         #    courte, ou si la phrase COMMENCE par le mot-clé (« lance le moniteur stp »).
         #    Une longue phrase qui contient « lancer » par hasard part au modèle.
         sans_nom = phrase
+        if not corrige:
+            aria_web.POURQUOI = original or phrase       # noté dans le journal du web si une page est lue
         nom_ia = normaliser(self.config["nom_ia"])
         if sans_nom.startswith(nom_ia + " "):          # « ARIA, lance htop » -> « lance htop »
             sans_nom = sans_nom[len(nom_ia) + 1:]
@@ -822,6 +832,8 @@ class Aria:
         t.add_row("éteins / redémarre l'ordinateur", "Éteindre, redémarrer, mettre en veille")
         t.add_row("ouvre youtube, va sur github", "Ouvrir un site dans ton navigateur")
         t.add_row("cherche <…> sur youtube / google", "Une recherche (aussi « mets Daft Punk sur YouTube »)")
+        t.add_row("qu'as-tu consulté aujourd'hui ?", "Journal du web : sites lus par ARIA (aussi hier, la semaine ; "
+                  "« efface le journal du web »)")
         t.add_row("apprends le mot <mot>, mes mots", "M'apprendre un mot (nom anglais, appli…) pour l'écoute")
         t.add_row("vérification on / off", "Relire la phrase dictée avant l'envoi, ou non (F6)")
         t.add_row("quitter", "Mettre l'IA en veille")
@@ -2045,6 +2057,73 @@ class Aria:
     def flux_actus(self) -> dict[str, str]:
         return self.config.get("web", {}).get("flux") or aria_web.FLUX_PAR_DEFAUT
 
+    def cmd_journal_web(self, phrase: str) -> None:
+        """« qu'as-tu consulté aujourd'hui ? », « historique web d'hier / de la semaine », « efface le journal
+        du web » : ce qu'ARIA a lu sur internet (~/.config/cyberdeck/web.jsonl)."""
+        if contient(phrase, ["efface", "effacer", "vide", "vider", "supprime", "supprimer", "oublie"]):
+            n = len(aria_web.lire_journal())
+            if not n:
+                self.voix.parler("Le journal du web est déjà vide.")
+                return
+            self.voix.parler(f"J'efface le journal du web ({n} accès notés) ?", brut=True)
+            if self.confirmer():
+                aria_web.effacer_journal()
+                self.voix.parler("Journal du web effacé.")
+            else:
+                self.voix.parler("D'accord, je le garde.")
+            return
+        maintenant = datetime.now()
+        minuit = maintenant.replace(hour=0, minute=0, second=0, microsecond=0)
+        if contient(phrase, ["avant hier"]):
+            depuis, jusqua, quand = minuit - timedelta(days=2), minuit - timedelta(days=1), "avant-hier"
+        elif contient(phrase, ["hier"]):
+            depuis, jusqua, quand = minuit - timedelta(days=1), minuit, "hier"
+        elif contient(phrase, ["semaine", "7 jours", "sept jours"]):
+            depuis, jusqua, quand = minuit - timedelta(days=6), None, "ces 7 derniers jours"
+        elif contient(phrase, ["mois", "30 jours"]):
+            depuis, jusqua, quand = minuit - timedelta(days=29), None, "ces 30 derniers jours"
+        elif contient(phrase, ["tout", "depuis le debut", "en entier", "complet"]):
+            depuis, jusqua, quand = None, None, "depuis le début du journal"
+        else:
+            depuis, jusqua, quand = minuit, None, "aujourd'hui"
+        if not aria_web.JOURNAL_ACTIF:
+            console.print(Text("(Le journal du web est désactivé : config.json, web › journal.)", style="dim"))
+        entrees = aria_web.lire_journal(depuis, jusqua)
+        if not entrees:
+            self.voix.parler(f"Je n'ai rien consulté sur internet {quand}.")
+            return
+        recherches = [e for e in entrees if e.get("type") == "recherche"]
+        pages = [e for e in entrees if e.get("type") != "recherche"]
+        plusieurs_jours = depuis is None or (jusqua or maintenant) - depuis > timedelta(days=1)
+        montres = entrees[-40:]
+        t = Table(border_style="cyan", title=f"🌐 Journal du web · {quand}",
+                  caption=(f"{len(montres)} derniers accès sur {len(entrees)}" if len(entrees) > len(montres)
+                           else None))
+        t.add_column("Quand", style="dim", no_wrap=True)
+        t.add_column("Site / recherche")
+        t.add_column("Pour quoi", style="italic")
+        t.add_column("Résultat", no_wrap=True)
+        for e in montres:
+            res = e.get("resultat", "")
+            couleur = "green" if res == "lu" else "yellow" if res.startswith("refus") else "red"
+            t.add_row(e["quand"].strftime("%d/%m %H:%M" if plusieurs_jours else "%H:%M"),
+                      e.get("adresse", "") if e.get("type") == "recherche" else e.get("site", ""),
+                      (e.get("pourquoi") or "—")[:60], f"[{couleur}]{res}[/]")
+        console.print(t)
+        lues = [e for e in pages if e.get("resultat") == "lu"]
+        sites: dict[str, int] = {}
+        for e in lues:
+            sites[e.get("site", "?")] = sites.get(e.get("site", "?"), 0) + 1
+        principaux = sorted(sites.items(), key=lambda kv: -kv[1])[:3]
+        resume = (f"{quand.capitalize()}, j'ai fait {len(recherches)} recherche{'s' if len(recherches) > 1 else ''} "
+                  f"et lu {len(lues)} page{'s' if len(lues) > 1 else ''}")
+        if len(pages) > len(lues):
+            ratees = len(pages) - len(lues)
+            resume += f" ({ratees} n'{'ont' if ratees > 1 else 'a'} pas pu être lue{'s' if ratees > 1 else ''})"
+        if principaux:
+            resume += " ; surtout sur " + ", ".join(f"{s} ({n})" for s, n in principaux)
+        self.voix.parler(resume + ".", brut=True)
+
     def cmd_actualites(self, phrase: str) -> None:
         """« les actus », « les actus jeux vidéo » : les derniers titres des flux choisis."""
         if self._web_coupe():
@@ -2290,6 +2369,7 @@ class Aria:
         # Un titre d'actualité par source (deux sources)
         if reglages.get("actualites", True) and self.web_actif:
             flux = dict(list(self.flux_actus().items())[:reglages.get("sources_actualites", 2)])
+            aria_web.POURQUOI = "briefing (actualités)"
             try:
                 sources, _ = aria_web.actualites(flux, n=1)
             except Exception:
