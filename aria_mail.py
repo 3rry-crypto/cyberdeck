@@ -31,7 +31,7 @@ from email import policy
 from email.utils import parseaddr
 from html.parser import HTMLParser
 
-from aria_core import DOSSIER_MEMOIRE
+from aria_core import DOSSIER_MEMOIRE, normaliser
 
 FICHIER_COMPTES = DOSSIER_MEMOIRE / "mail.json"
 FICHIER_SECRETS = DOSSIER_MEMOIRE / "mail_secrets.json"   # seulement si secret-tool est absent
@@ -335,6 +335,8 @@ class VeilleMail:
         self.vus: set[tuple[str, str]] | None = None   # None : pas encore regardé
         self.total = 0
         self._annonces: list[str] = []
+        self._alertes_suivis: list[str] = []
+        self.suivis: list[str] = []   # expéditeurs suivis (« préviens-moi des mails de LinkedIn »)
         self.verrou = threading.Lock()
 
     def verifier_si_besoin(self) -> None:
@@ -355,6 +357,10 @@ class VeilleMail:
                 nouveaux = [] if premier else [m for m in mails if (m["adresse_compte"], m["uid"]) not in self.vus]
                 self.vus = cles | (self.vus or set())
                 self.total = sum(semaine.values())   # on compte les non-lus de la semaine
+                for m in nouveaux:   # expéditeurs suivis : prévenu même si les annonces sont coupées
+                    qui = self.suivi_correspondant(m)
+                    if qui:
+                        self._alertes_suivis.append(f"Nouveau mail de {m['de']} : « {m['sujet']} ».")
                 if not self.annoncer:
                     return
                 if premier and self.total:
@@ -368,6 +374,15 @@ class VeilleMail:
         finally:
             self.en_cours = False
 
+    def suivi_correspondant(self, mail: dict) -> str | None:
+        texte = normaliser(f"{mail.get('de', '')} {mail.get('adresse', '')}")
+        return next((s for s in self.suivis if s and s in texte), None)
+
+    def alertes_suivis(self) -> list[str]:
+        with self.verrou:
+            sortie, self._alertes_suivis = self._alertes_suivis, []
+        return sortie
+
     def annonces(self) -> list[str]:
         with self.verrou:
             sortie, self._annonces = self._annonces, []
@@ -380,6 +395,7 @@ class VeilleMail:
         with self.verrou:
             self.vus = (self.vus or set()) | {(m["adresse_compte"], m["uid"]) for m in mails}
             self._annonces = []
+            self._alertes_suivis = []
 
     def points(self, _c: dict) -> list[dict]:
         if self.active and self.total:

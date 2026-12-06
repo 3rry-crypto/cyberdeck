@@ -257,6 +257,7 @@ class Aria:
         self.historique_batterie = HistoriqueBatterie(self.config.get("surveillance", {}))
         self.surveillance.sources.append(self.historique_batterie.points)
         self.veille_mail = aria_mail.VeilleMail(self.config.get("mail", {}))
+        self.veille_mail.suivis = list(self.memoire.get("mails_suivis", []))
         self.surveillance.sources.append(self.veille_mail.points)
         self.derniers_mails: list[dict] = []
         self.actif = True
@@ -320,6 +321,12 @@ class Aria:
               "ajoute les mots", "oublie le mot", "oublie les mots", "retire le mot", "supprime le mot",
               "efface le mot", "mes mots", "ton vocabulaire", "quels mots tu connais", "liste des mots"],
              self.cmd_vocabulaire),
+            (["previens moi des mails", "previens moi quand je recois un mail", "previens moi si je recois",
+              "previens moi d un mail", "previens moi quand un mail", "previens moi des messages",
+              "alerte moi des mails", "alerte moi quand", "surveille les mails", "surveille mes mails de",
+              "ne me previens plus", "arrete de me prevenir", "arrete de surveiller les mails",
+              "ne surveille plus", "mes alertes mail", "mes alertes de mail", "mes mails suivis",
+              "quels mails tu surveilles", "quels expediteurs", "expediteurs suivis"], self.cmd_mails_suivis),
             (["configure mes mails", "configurer mes mails", "configure les mails", "configure mes e mails",
               "configure ma boite mail", "ajoute un compte mail", "ajouter un compte mail",
               "ajoute une boite mail", "ajouter une boite mail", "retire un compte mail"], self.cmd_config_mail),
@@ -522,6 +529,7 @@ class Aria:
                     or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
                                     self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
                                     self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
+                                    self.cmd_mails_suivis,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -598,6 +606,9 @@ class Aria:
         except (OSError, KeyError, TypeError, ValueError):
             pass
         self.veille_mail.verifier_si_besoin()
+        for alerte in self.veille_mail.alertes_suivis():   # expéditeurs suivis : voix + notification
+            self.voix.parler("✉ " + alerte, style="bold magenta", brut=True)
+            self.notifier(alerte)
         for annonce in self.veille_mail.annonces():
             self.voix.parler("✉ " + annonce, style="cyan", brut=True)
         for niveau, message in self.surveillance.nouvelles_alertes(capteurs):
@@ -965,6 +976,47 @@ class Aria:
         if not cible or cible in self.MOTS_SANS_FILTRE or cible in (normaliser(b) for b in boites):
             return None
         return cible
+
+    def cmd_mails_suivis(self, phrase: str) -> None:
+        """« préviens-moi des mails de LinkedIn », « ne me préviens plus des mails de Temu »,
+        « mes alertes mail ». Liste gardée dans memoire.json (« mails_suivis »)."""
+        suivis = list(self.memoire.get("mails_suivis", []))
+        retirer = contient(phrase, ["ne me previens plus", "arrete de me prevenir", "arrete de surveiller",
+                                    "ne surveille plus", "plus besoin"])
+        m = re.search(r"\b(?:mails?|messages?|courriels?|mail|recois|envoie|ecrit)\b.*?\b"
+                      r"(?:de la part de|de la part d|venant de|provenant de|envoyes? par|de|d|du|des)\s+(.+)$",
+                      phrase)
+        cible = None
+        if m:
+            cible = re.sub(r"\b(stp|svp|s il te plait|merci|aria|quand il arrive|quand ils arrivent|"
+                           r"s il y en a|des qu il arrive|des qu ils arrivent)\b", "", m.group(1))
+            cible = re.sub(r"^(la |le |les |l )+", "", cible.strip()).strip() or None
+        if not cible or contient(phrase, ["mes alertes", "quels mails", "quels expediteurs", "mes mails suivis",
+                                          "expediteurs suivis"]):
+            if suivis:
+                self.voix.parler("Je te préviens dès qu'un mail arrive de : " + ", ".join(suivis) + ".", brut=True)
+            else:
+                self.voix.parler("Je ne surveille aucun expéditeur. Dis par exemple « préviens-moi des mails "
+                                 "de LinkedIn ».", brut=True)
+            return
+        if retirer:
+            gardes = [x for x in suivis if x != cible and cible not in x]
+            if len(gardes) == len(suivis):
+                self.voix.parler(f"Je ne surveillais pas les mails de « {cible} ».", brut=True)
+                return
+            self.memoire["mails_suivis"] = gardes
+            sauver_memoire(self.memoire)
+            self.veille_mail.suivis = gardes
+            self.voix.parler(f"D'accord, je ne te préviens plus des mails de « {cible} ».", brut=True)
+            return
+        if cible not in suivis:
+            suivis.append(cible)
+            self.memoire["mails_suivis"] = suivis
+            sauver_memoire(self.memoire)
+            self.veille_mail.suivis = suivis
+        minutes = max(1, self.veille_mail.intervalle // 60)
+        self.voix.parler(f"C'est noté : dès qu'un mail de « {cible} » arrive, je te préviens à voix haute et par "
+                         f"une notification (je regarde tes boîtes toutes les {minutes} minutes).", brut=True)
 
     def cmd_mails(self, phrase: str) -> None:
         releve = self.relever_mails()
