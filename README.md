@@ -462,6 +462,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
   - Curiosité et ménage automatique en pause tant que Mana World tourne (gemma3 ne traite qu'une
     demande à la fois : sinon Écho attendait jusqu'à 2 min).
   - Au lancement du jeu, ARIA transmet son modèle à Écho (`MANA_ECHO_MODELE`) : un seul modèle en mémoire.
+- **v0.46.3** : ARIA moins enthousiaste. Règle TON (pas de « je suis contente que », « excellente idée »,
+  un avis honnête avec ses réserves) ; les exemples d'accord au féminin ne sont plus « ravie, contente ».
 
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,

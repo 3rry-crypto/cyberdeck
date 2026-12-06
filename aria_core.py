@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.46.2"
+VERSION = "0.46.3"
 
 
 def utiliser_venv() -> None:
@@ -392,6 +392,12 @@ GARDE_FOUS = ("N'invente rien sur lui : parle seulement de ce qu'il vient de dir
               "fatigué, content ou autre. Ne commente l'état du deck que s'il le demande "
               "ou en cas de vrai problème (batterie sous 20 %, température au-dessus de 85 °C). Ne propose de "
               "lancer un programme que s'il le demande.")
+TON = ("TON : reste posée, comme une collègue de confiance, pas une admiratrice. Pas de compliments "
+       "automatiques ni de phrases du genre « c'est une excellente idée », « je suis contente que », « je suis "
+       "ravie que », « c'est super » ; ne dis pas que ses choix te rassurent ou t'enthousiasment. Ne commence "
+       "pas ta réponse par une approbation : entre directement dans le sujet. Donne un avis honnête, avec ses "
+       "limites ou une difficulté à prévoir quand il y en a. Au plus une marque d'intérêt par réponse, et "
+       "seulement si elle est sincère et précise.")
 
 
 def _il_vers_tu(verbe: str) -> str:
@@ -550,12 +556,12 @@ class Cerveau:
             f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
             f"« {config['nom_deck']} », un ordinateur portable sous Kubuntu au style cyberpunk. "
             "Tu es de genre féminin : accorde toujours au féminin ce qui parle de toi "
-            "(« ravie », « prête », « contente »). "
+            "(« prête », « sûre », « occupée »). "
             f"Ton opérateur s'appelle {utilisateur}. Tu es son guide : {perso.get('caractere', 'calme et serviable')}. "
             f"{connaissance}"
             f"{'Tu le tutoies toujours.' if perso.get('tutoiement', True) else 'Tu le vouvoies toujours.'} "
             f"Réponds TOUJOURS en français correct. {longueur} Pas de listes ni de mise en forme : "
-            f"tes réponses sont lues à voix haute. {relance}{GARDE_FOUS} "
+            f"tes réponses sont lues à voix haute. {relance}{GARDE_FOUS} {TON} "
             "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
             f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
             f"{naissance}"
