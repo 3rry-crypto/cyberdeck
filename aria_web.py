@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ARIA sur internet, en lecture seule.
 
-Elle lit (Wikipédia, une recherche DuckDuckGo, une page, des flux d'actualité) et résume.
+Elle lit (Wikipédia, une recherche SearXNG local ou DuckDuckGo, une page, des flux d'actualité) et résume.
 Elle n'envoie jamais de formulaire, ne se connecte à aucun compte, n'achète rien,
 ne télécharge aucun programme : uniquement des pages texte (HTML, JSON, RSS).
 
@@ -167,7 +167,52 @@ def premieres_phrases(texte: str, n: int = 3, maxi: int = 450) -> str:
 
 # ---------------------------------------------------------------- recherche
 
+# SearXNG : le moteur de recherche installé sur le deck (Docker, 127.0.0.1 seulement), qui interroge
+# lui-même plusieurs moteurs. Réglable dans config.json : "web": {"searxng": "http://127.0.0.1:8888"}
+# ("" pour ne plus s'en servir). Installation : voir README, section Internet.
+SEARXNG = "http://127.0.0.1:8888"
+
+
+def rechercher_searxng(requete: str, n: int = 5, adresse: str | None = None) -> list[dict]:
+    """Résultats de SearXNG (local) : [{titre, url, extrait, moteur}]. ErreurWeb s'il ne répond pas."""
+    adresse = (SEARXNG if adresse is None else adresse).rstrip("/")
+    if not adresse:
+        raise ErreurWeb("SearXNG n'est pas configuré")
+    url = adresse + "/search?" + urllib.parse.urlencode({"q": requete, "format": "json", "language": "fr-FR"})
+    try:
+        donnees = _json(url, delai=12)
+    except ErreurWeb as e:
+        raise ErreurWeb(f"SearXNG ne répond pas ({e})") from e
+    resultats, vus = [], set()
+    for r in donnees.get("results", []):
+        lien = r.get("url") or ""
+        if not lien.startswith("http") or lien in vus:
+            continue
+        vus.add(lien)
+        resultats.append({"titre": re.sub(r"\s+", " ", r.get("title") or domaine(lien)).strip(), "url": lien,
+                          "extrait": re.sub(r"\s+", " ", r.get("content") or "").strip(), "moteur": "SearXNG"})
+        if len(resultats) >= n:
+            break
+    return resultats
+
+
 def rechercher(requete: str, n: int = 5) -> list[dict]:
+    """[{titre, url, extrait, moteur}] : SearXNG local d'abord, DuckDuckGo en secours."""
+    probleme = None
+    if SEARXNG:
+        try:
+            resultats = rechercher_searxng(requete, n)
+            if resultats:
+                return resultats
+        except ErreurWeb as e:
+            probleme = e
+    try:
+        return rechercher_duckduckgo(requete, n)
+    except ErreurWeb as e:
+        raise ErreurWeb(f"{probleme} ; et {e}" if probleme else str(e)) from e
+
+
+def rechercher_duckduckgo(requete: str, n: int = 5) -> list[dict]:
     """Résultats DuckDuckGo (version « lite », sans pisteur ni publicité gardée) : [{titre, url, extrait}].
     Si DuckDuckGo demande une vérification anti-robot, on n'insiste pas (ErreurWeb)."""
     source, _ = telecharger("https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": requete, "kl": "fr-fr"}))
@@ -188,7 +233,7 @@ def rechercher(requete: str, n: int = 5) -> list[dict]:
             if "duckduckgo.com" in url or not url.startswith("http"):
                 courant = None          # publicité ou lien d'aide
                 continue
-            courant = {"titre": nettoie(m.group(2)), "url": url, "extrait": ""}
+            courant = {"titre": nettoie(m.group(2)), "url": url, "extrait": "", "moteur": "DuckDuckGo"}
             resultats.append(courant)
         elif courant is not None and not courant["extrait"]:
             courant["extrait"] = nettoie(m.group(3))

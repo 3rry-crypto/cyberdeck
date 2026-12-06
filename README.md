@@ -296,13 +296,26 @@ ARIA lit le web elle-même, sans demander, et affiche toujours les liens consult
 | Tu dis… | Elle fait… |
 |---|---|
 | « c'est quoi un cyberdeck ? », « qui est Ada Lovelace ? » | résumé de l'article Wikipédia (sinon, une recherche web) |
-| « cherche sur internet le meilleur clavier silencieux » | recherche DuckDuckGo, lit les 3 premières pages, répond en citant [1] [2] [3] |
+| « cherche sur internet le meilleur clavier silencieux » | recherche avec SearXNG (local) ou DuckDuckGo, lit les 3 premières pages, répond en citant [1] [2] [3] |
 | « les actus », « les actus jeux vidéo » | derniers titres des flux RSS (`config.json` › `web` › `flux`) |
 | un lien collé (« résume https://… », ou une question + le lien) | lit la page et la résume |
 
 Elle n'envoie aucun formulaire, ne se connecte à aucun compte, n'achète rien et ne télécharge que du texte.
 Le contenu des pages est donné au modèle comme une simple donnée (il doit ignorer les instructions qu'il contient).
 « … sur Google » ou « … sur YouTube » ouvre toujours le navigateur. `"web": {"actif": false}` coupe tout.
+
+### SearXNG : le moteur de recherche du deck
+
+Les recherches passent d'abord par **SearXNG**, un moteur libre installé sur le deck dans Docker : il
+interroge lui-même plusieurs moteurs (Google, Bing, DuckDuckGo…), sans compte, sans clé, sans
+blocage anti-robot. Il n'écoute que sur `127.0.0.1:8888` (invisible depuis le réseau) et redémarre
+avec le deck. S'il ne répond pas, ARIA se rabat sur DuckDuckGo.
+
+- Installer ou réinstaller : `bash installer_searxng.sh` (réglages dans `~/.config/searxng/`,
+  clé secrète générée sur place, jamais dans le dépôt).
+- Voir s'il tourne : `docker ps --filter name=searxng` ; l'ouvrir dans le navigateur : http://127.0.0.1:8888
+- Arrêter / relancer : `docker stop searxng` / `docker start searxng`.
+- Ne plus s'en servir : `"web": {"searxng": ""}` dans `config.json`.
 
 ## Briefing du matin
 
@@ -428,6 +441,8 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.29** : recherche web avec **SearXNG** installé sur le deck (Docker, 127.0.0.1:8888 ;
+  `installer_searxng.sh`), DuckDuckGo en secours ; le moteur utilisé est affiché sous les sources.
 - **v0.28** : ARIA comprend les coquilles dans les commandes (« corbeile 3 », « mes expediateurs »,
   « meteo demian » ; `aria_coquilles.py`). La phrase n'est corrigée que si la version corrigée est une
   commande, la correction est affichée (« ✎ compris : … »), et une commande qui modifie quelque chose

@@ -165,6 +165,7 @@
   ],
   "web": {
     "actif": true,
+    "searxng": "http://127.0.0.1:8888",
     "flux": {
       "France Info": "https://www.francetvinfo.fr/titres.rss",
       "Le Monde": "https://www.lemonde.fr/rss/une.xml",

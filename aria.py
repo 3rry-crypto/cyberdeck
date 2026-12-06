@@ -1910,9 +1910,11 @@ class Aria:
         self.voix.parler(aria_web.premieres_phrases(article["resume"], 3) + " (Source : Wikipédia.)", brut=True)
 
     def cmd_recherche_web(self, phrase: str) -> None:
-        """« cherche sur internet … » : DuckDuckGo, lecture des 3 premières pages, résumé avec les sources."""
+        """« cherche sur internet … » : SearXNG local (DuckDuckGo en secours), lecture des 3 premières pages,
+        résumé avec les sources."""
         if self._web_coupe():
             return
+        aria_web.SEARXNG = self.config.get("web", {}).get("searxng", aria_web.SEARXNG)
         question = self._sujet_web(phrase, ["cherche sur internet", "recherche sur internet", "cherche sur le web",
                                             "recherche sur le web", "regarde sur internet", "cherche en ligne",
                                             "recherche en ligne", "cherche sur le net", "fais une recherche",
@@ -1938,7 +1940,8 @@ class Aria:
                 lus = list(pool.map(lambda r: self._lire_sans_erreur(r["url"]), resultats[:3]))
         for r, page in zip(resultats[:3], lus):
             pages.append((r, page["texte"][:1800] if page else r["extrait"]))   # 3 pages : sous la limite du modèle
-        t = Table(border_style="cyan", title=f"🌐 {question}", show_header=False)
+        t = Table(border_style="cyan", title=f"🌐 {question}", show_header=False,
+                  caption=f"recherche : {resultats[0].get('moteur', '?')}")
         t.add_column("n°", justify="right")
         t.add_column("Source")
         for i, r in enumerate(resultats, 1):
