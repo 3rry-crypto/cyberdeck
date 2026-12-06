@@ -10,8 +10,8 @@ ARIA — sauvegarde de la mémoire d'ARIA et du jeu vers ~/Sauvegardes (disque i
 Ce qui est copié :
   - la mémoire d'ARIA : ~/.config/cyberdeck (journal, souvenirs, réglages… sans aucun mot de passe) ;
   - ses portraits : ~/.local/share/cyberdeck/visage ;
-  - le jeu : « Moteur de jeu » sur la clé Ventoy, si elle est branchée (sans les dossiers build/,
-    qui se reconstruisent).
+  - le jeu : « Moteur de jeu » sur la partition Donnees (ou, à défaut, sur la clé Ventoy si elle
+    est branchée), sans les dossiers build/, qui se reconstruisent.
 La copie est incrémentale (rsync : seuls les fichiers changés sont recopiés) et ne SUPPRIME
 jamais rien dans la sauvegarde, même si un fichier disparaît de la clé.
 """
@@ -29,12 +29,24 @@ DESTINATION = Path.home() / "Sauvegardes"
 ETAT = Path.home() / ".config" / "cyberdeck" / "sauvegarde.json"
 UNITES = Path.home() / ".config" / "systemd" / "user"
 
+MEDIAS = Path("/run/media") / Path.home().name
+EMPLACEMENTS_JEU = [MEDIAS / "Donnees" / "Moteur de jeu", MEDIAS / "Ventoy" / "Moteur de jeu"]
+
+
+def dossier_jeu() -> Path:
+    """Le dossier « Moteur de jeu » : sur Donnees depuis le déménagement, sinon sur la clé."""
+    for p in EMPLACEMENTS_JEU:
+        if p.is_dir():
+            return p
+    return EMPLACEMENTS_JEU[0]
+
+
 SOURCES = [
     {"nom": "Mémoire d'ARIA", "source": Path.home() / ".config" / "cyberdeck", "cible": "aria-memoire",
      "exclus": ["aria.lock", "mail_secrets.json", "test_ecoute.wav", "sauvegarde.json"]},
     {"nom": "Visage d'ARIA", "source": Path.home() / ".local" / "share" / "cyberdeck" / "visage",
      "cible": "aria-visage", "exclus": []},
-    {"nom": "Jeu (Moteur de jeu)", "source": Path("/run/media") / Path.home().name / "Ventoy" / "Moteur de jeu",
+    {"nom": "Jeu (Moteur de jeu)", "source": dossier_jeu(),
      "cible": "moteur-de-jeu", "exclus": ["build/", "_deps/", "*.o", ".cache/"]},
 ]
 

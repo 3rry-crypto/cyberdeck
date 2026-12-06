@@ -1581,7 +1581,7 @@ class Aria:
         if jours > 10:
             return [{"cle": "sauvegarde", "niveau": "attention",
                      "titre": f"Dernière sauvegarde il y a {jours:.0f} jours",
-                     "conseil": "dis « sauvegarde » (branche la clé Ventoy pour inclure le jeu)."}]
+                     "conseil": "dis « sauvegarde » (mémoire d'ARIA + jeu vers ~/Sauvegardes)."}]
         return []
 
     # ---------------- internet (lecture seule) ----------------
@@ -1863,8 +1863,9 @@ class Aria:
             return
         subprocess.Popen([sys.executable, str(aria_sauvegarde.DOSSIER / "aria_sauvegarde.py")],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        cle = "" if aria_sauvegarde.SOURCES[2]["source"].is_dir() else (
-            " La clé Ventoy n'est pas branchée : je ne sauvegarde que ma mémoire cette fois.")
+        cle = "" if aria_sauvegarde.dossier_jeu().is_dir() else (
+            " Je ne trouve pas le dossier du jeu (ni sur Donnees ni sur la clé) :"
+            " je ne sauvegarde que ma mémoire cette fois.")
         self.voix.parler("Je lance la sauvegarde de ma mémoire et du jeu vers ton dossier Sauvegardes. "
                          "Ça se fait en arrière-plan, tu peux continuer." + cle, brut=True)
 

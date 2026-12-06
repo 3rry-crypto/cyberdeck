@@ -183,12 +183,13 @@ def analyser() -> list[Piste]:
                                     sum(f.stat().st_size for f in gros),
                                     "plus de 200 Mo : " + ", ".join(f.name for f in gros[:4]),
                                     gros, commande=f"ouvre le dossier {dossier.name} et trie par taille"))
-    moteur = MEDIAS / "Ventoy" / "Moteur de jeu"
-    if moteur.is_dir():
+    for moteur in (MEDIAS / "Donnees" / "Moteur de jeu", MEDIAS / "Ventoy" / "Moteur de jeu"):
+        if not moteur.is_dir():
+            continue
         builds = [p for p in moteur.glob("*/build") if p.is_dir()] + [p for p in moteur.glob("*/*/build") if p.is_dir()]
         t = sum(taille_de(b) for b in builds)
         if t > 200 * 2**20:
-            pistes.append(Piste("builds", "Compilations du moteur de jeu", t,
+            pistes.append(Piste("builds", f"Compilations du moteur de jeu ({moteur.parent.name})", t,
                                 "dossiers build/ recréés à la prochaine compilation (plus long la 1re fois)",
                                 builds, commande="supprime les dossiers build/ des projets que tu ne compiles plus"))
 
