@@ -374,9 +374,12 @@ class VeilleMail:
         return sortie
 
     def marquer_vus(self, mails: list[dict]) -> None:
-        """Après « mes mails » : inutile d'annoncer ensuite ceux qu'on vient de voir."""
+        """Après « mes mails » : inutile d'annoncer ensuite ceux qu'on vient de voir.
+        On jette aussi les annonces déjà prêtes (« Tu as N mails non lus… », « Nouveau mail de… ») :
+        la liste vient de s'afficher, les répéter ferait doublon."""
         with self.verrou:
             self.vus = (self.vus or set()) | {(m["adresse_compte"], m["uid"]) for m in mails}
+            self._annonces = []
 
     def points(self, _c: dict) -> list[dict]:
         if self.active and self.total:

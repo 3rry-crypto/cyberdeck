@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20.5** : plus de doublon « Tu as N mails non lus… » juste après « mes mails » ; la fenêtre Qt s'ouvre agrandie (tableaux à pleine largeur dès le départ).
 - **v0.20.4** : interface Qt : les fenêtres « Mes applications » et « Mes mails » ne bloquent plus ARIA ; elles restent ouvertes à côté et la saisie revient à ARIA après un choix.
 - **v0.20.3** : « suivant » / « précédent » seuls = musique, sauf juste après un mail ; interface Qt : « Mes applications » (F4) en grille d'icônes avec recherche (double-clic pour lancer, ARIA confirme), tableaux à la largeur de la fenêtre.
 - **v0.20.2** : interface Qt : visage en haut de sa colonne, halo qui s'illumine avec la voix (cyan), pulse quand ARIA réfléchit (magenta) et respire au repos ; onde de voix et état (veille, réfléchit, écrit, parle) sous le nom.

@@ -1038,7 +1038,7 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)   # fermer la fenêtre = veille, pas extinction
     preparer_icones()
     fenetre = FenetreAria()
-    fenetre.show()
+    fenetre.showMaximized()   # les tableaux prennent la largeur de la fenêtre au moment où ils s'affichent
     fenetre.demarrer_moteur()
     app.exec()
 
