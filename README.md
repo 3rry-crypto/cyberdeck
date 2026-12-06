@@ -325,6 +325,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.20.4** : interface Qt : les fenêtres « Mes applications » et « Mes mails » ne bloquent plus ARIA ; elles restent ouvertes à côté et la saisie revient à ARIA après un choix.
 - **v0.20.3** : « suivant » / « précédent » seuls = musique, sauf juste après un mail ; interface Qt : « Mes applications » (F4) en grille d'icônes avec recherche (double-clic pour lancer, ARIA confirme), tableaux à la largeur de la fenêtre.
 - **v0.20.2** : interface Qt : visage en haut de sa colonne, halo qui s'illumine avec la voix (cyan), pulse quand ARIA réfléchit (magenta) et respire au repos ; onde de voix et état (veille, réfléchit, écrit, parle) sous le nom.
 - **v0.20.1** : modèle par défaut `gemma3:4b` (Google) au lieu de `llama3.2:3b` : meilleur français, réponses plus sensées (~8,5 tokens/s sur le deck contre ~11). Pour revenir en arrière : `"modele": "llama3.2:3b"` dans `config.json`.

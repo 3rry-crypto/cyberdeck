@@ -478,7 +478,9 @@ def icone_application(fiche: Path) -> QIcon:
 
 
 class DialogueApplications(QDialog):
-    """Grille d'icônes : recherche en haut, double-clic ou Entrée pour lancer (ARIA confirme)."""
+    """Grille d'icônes : recherche en haut, double-clic ou Entrée pour lancer (ARIA confirme).
+    Fenêtre indépendante : elle reste ouverte et n'empêche pas de parler à ARIA."""
+    choisi = Signal(str)
 
     def __init__(self, parent, apps):
         super().__init__(parent)
@@ -502,7 +504,8 @@ class DialogueApplications(QDialog):
             item.setSizeHint(QSize(124, 100))
             self.liste.addItem(item)
         self.liste.itemActivated.connect(self.lancer)
-        aide = QLabel("Double-clic ou Entrée : lancer (ARIA te demande avant)  ·  tape pour filtrer  ·  Échap : fermer")
+        aide = QLabel("Double-clic ou Entrée : lancer (réponds à ARIA dans sa fenêtre)  ·  tape pour filtrer  ·  "
+                      "Échap : fermer")
         aide.setObjectName("aide")
         boite = QVBoxLayout(self)
         boite.addWidget(self.recherche)
@@ -523,8 +526,7 @@ class DialogueApplications(QDialog):
             self.liste.setCurrentItem(premier)
 
     def lancer(self, item) -> None:
-        self.choix = item.text()
-        self.accept()
+        self.choisi.emit(item.text())
 
     def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.liste.currentItem() \
@@ -537,6 +539,8 @@ class DialogueApplications(QDialog):
 
 
 class DialogueMails(QDialog):
+    """Tableau des mails, fenêtre indépendante (ARIA reste accessible)."""
+    choisi = Signal(object)
     def __init__(self, parent, mails: list[dict], quand, position: int, ouverts: set):
         super().__init__(parent)
         self.setWindowTitle(f"✉ Mails non lus ({len(mails)})")
@@ -564,8 +568,11 @@ class DialogueMails(QDialog):
         boite.addWidget(aide)
 
     def fermer(self, genre: str) -> None:
-        self.choix = (genre, self.table.currentRow())
-        self.accept()
+        ligne = self.table.currentRow()
+        if ligne < 0:
+            return
+        self.table.setItem(ligne, 1, QTableWidgetItem("✓"))
+        self.choisi.emit((genre, ligne))
 
     def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key_Return, Qt.Key_Enter):
@@ -810,11 +817,27 @@ class FenetreAria(QMainWindow):
         self.discussion.append(f'<div style="white-space:pre-wrap">{vers_html(contenu, largeur)}</div>')
         self.discussion.moveCursor(QTextCursor.End)
 
+    def _ouvrir_a_cote(self, attribut: str, dialogue: QDialog) -> None:
+        """Ouvre une sous-fenêtre sans bloquer ARIA (remplace la précédente du même genre)."""
+        ancien = getattr(self, attribut, None)
+        if ancien is not None:
+            ancien.close()
+            ancien.deleteLater()
+        setattr(self, attribut, dialogue)
+        dialogue.setModal(False)
+        dialogue.show()
+        dialogue.raise_()
+        dialogue.activateWindow()
+
+    def _revenir_a_aria(self) -> None:
+        self.raise_()
+        self.activateWindow()
+        self.saisie.setFocus()
+
     def ouvrir_applications(self, apps) -> None:
         dialogue = DialogueApplications(self, apps)
-        if dialogue.exec() and dialogue.choix:
-            self.envoyer(f"lance {dialogue.choix}")
-        self.saisie.setFocus()
+        dialogue.choisi.connect(lambda nom: (self.envoyer(f"lance {nom}"), self._revenir_a_aria()))
+        self._ouvrir_a_cote("dialogue_applis", dialogue)
 
     def colonnes(self) -> int:
         """Nombre de caractères qui tiennent dans la discussion (pour les tableaux)."""
@@ -982,10 +1005,9 @@ class FenetreAria(QMainWindow):
         position = max(0, getattr(moteur, "mail_courant", 1) - 1)
         dialogue = DialogueMails(self, moteur.derniers_mails, moteur.quand_mail, position,
                                  getattr(moteur, "mails_ouverts", set()))
-        if dialogue.exec() and dialogue.choix:
-            genre, i = dialogue.choix
-            self.envoyer(f"{'lis' if genre == 'lire' else 'résume'} le {i + 1}")
-        self.saisie.setFocus()
+        dialogue.choisi.connect(lambda choix: (
+            self.envoyer(f"{'lis' if choix[0] == 'lire' else 'résume'} le {choix[1] + 1}"), self._revenir_a_aria()))
+        self._ouvrir_a_cote("dialogue_mails", dialogue)
 
     def quitter(self) -> None:
         if self.moteur.actif:
