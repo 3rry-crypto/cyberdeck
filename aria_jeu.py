@@ -56,6 +56,37 @@ def dossier(r: dict) -> Path | None:
     return None
 
 
+def copies(r: dict) -> list[dict]:
+    """Le dossier principal et ses autres copies (git worktree) : [{dossier, branche, nom}]."""
+    d = dossier(r)
+    if d is None:
+        return []
+    sortie = []
+    try:
+        for bloc in _git(d, "worktree", "list", "--porcelain").split("\n\n"):
+            chemin = re.search(r"^worktree (.+)$", bloc, re.M)
+            br = re.search(r"^branch refs/heads/(.+)$", bloc, re.M)
+            if chemin:
+                p = Path(chemin.group(1))
+                sortie.append({"dossier": p, "branche": br.group(1) if br else "?", "nom": p.name})
+    except ErreurJeu:
+        sortie = [{"dossier": d, "branche": "?", "nom": d.name}]
+    sortie.sort(key=lambda c: c["dossier"] != d)          # le dossier principal d'abord
+    return sortie
+
+
+def choisir_copie(r: dict, phrase: str) -> Path | None:
+    """« lance mon jeu avec Vi » → la copie dont la branche ou le dossier contient « vi » (sinon None)."""
+    mots = [m for m in re.findall(r"[a-z0-9]{2,}", phrase.lower())
+            if m not in {"lance", "lancer", "compile", "compiler", "recompile", "mon", "jeu", "le", "la", "avec",
+                         "version", "copie", "branche", "mana", "world", "de", "du", "sur", "ouvre", "demarre", "moi"}]
+    for c in copies(r)[1:] + copies(r)[:1]:
+        noms = re.findall(r"[a-z0-9]+", f"{c['branche']} {c['nom']}".lower())
+        if any(m in noms for m in mots):
+            return c["dossier"]
+    return None
+
+
 def _git(d: Path, *args: str, delai: float = 10) -> str:
     """Commande git en lecture seule dans le dossier du jeu."""
     try:
@@ -145,15 +176,14 @@ def retirer_note(index: int) -> dict | None:
 # -- le jeu qui tourne -----------------------------------------------------------
 
 def en_cours(r: dict) -> int | None:
-    """Le PID du jeu s'il tourne (son exécutable dans le dossier du jeu), sinon None."""
-    d = dossier(r)
-    if d is None:
+    """Le PID du jeu s'il tourne (son exécutable, dans le dossier principal ou une autre copie), sinon None."""
+    exes = {str((c["dossier"] / r["executable"]).resolve()) for c in copies(r)}
+    if not exes:
         return None
-    exe = str((d / r["executable"]).resolve())
     try:
         import psutil
         for p in psutil.process_iter(["exe", "pid"]):
-            if p.info.get("exe") == exe:
+            if p.info.get("exe") in exes:
                 return p.info["pid"]
     except Exception:
         pass
@@ -187,9 +217,9 @@ class Surveillant:
 
 # -- compiler et lancer --------------------------------------------------------------
 
-def compiler(r: dict, progression=None) -> dict:
+def compiler(r: dict, progression=None, copie: Path | None = None) -> dict:
     """cmake --build (la cible du jeu). {ok, duree, erreurs:[lignes], fin:[dernières lignes]}."""
-    d = dossier(r)
+    d = copie or dossier(r)
     if d is None:
         raise ErreurJeu("dossier du jeu introuvable")
     build = d / r["dossier_build"]
@@ -212,9 +242,9 @@ def compiler(r: dict, progression=None) -> dict:
     return {"ok": proc.returncode == 0, "duree": time.time() - debut, "erreurs": erreurs[:12], "fin": lignes[-15:]}
 
 
-def lancer(r: dict, arguments: list[str] | None = None) -> int:
+def lancer(r: dict, arguments: list[str] | None = None, copie: Path | None = None) -> int:
     """Lance le jeu depuis son dossier (comme ./build/mana), détaché d'ARIA. Renvoie le PID."""
-    d = dossier(r)
+    d = copie or dossier(r)
     if d is None:
         raise ErreurJeu("dossier du jeu introuvable")
     exe = d / r["executable"]

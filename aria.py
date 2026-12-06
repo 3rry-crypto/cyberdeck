@@ -2701,6 +2701,7 @@ class Aria:
     def est_commande_jeu(self, phrase: str) -> bool:
         j = self.MOTS_JEU
         return bool(re.match(rf"(lance|lancer|ouvre|demarre|compile|compiler|recompile|build) (moi )?{j}\b", phrase)
+                    or re.match(r"(lance|lancer|compile|compiler|recompile) (la version|la copie|la branche) \w+", phrase)
                     or re.match(rf"(ou en est|etat de|statut de|ou j en suis (dans|avec|sur)) {j}\b", phrase)
                     or re.match(rf"(une )?note (pour|sur|dans) {j}\b", phrase)
                     or re.match(rf"(mes |les |tes )?notes (du|de|pour|sur) {j}\b", phrase)
@@ -2756,24 +2757,28 @@ class Aria:
             if self.compilation["en_cours"]:
                 self.voix.parler(f"La compilation est déjà en cours ({self.compilation['etape']}).", brut=True)
                 return
-            self.voix.parler(f"Je compile {nom} (cmake --build, cible {r['cible']}) ?", brut=True)
+            copie = aria_jeu.choisir_copie(r, phrase)
+            ou = f" (copie {copie.name})" if copie else ""
+            self.voix.parler(f"Je compile {nom}{ou} (cmake --build, cible {r['cible']}) ?", brut=True)
             if not self.confirmer():
                 self.voix.parler("D'accord, je ne compile pas.")
                 return
-            self.lancer_compilation()
+            self.lancer_compilation(copie)
             self.voix.parler("C'est parti. Je te préviens quand c'est fini.")
             return
         if re.match(r"(lance|lancer|ouvre|demarre)", phrase):
             if aria_jeu.en_cours(r):
                 self.voix.parler(f"{nom} tourne déjà.")
                 return
+            copie = aria_jeu.choisir_copie(r, phrase)
             try:
-                aria_jeu.lancer(r)
+                aria_jeu.lancer(r, copie=copie)
             except aria_jeu.ErreurJeu as e:
                 self.voix.parler(f"Je ne peux pas lancer {nom} : {e}.", brut=True)
                 return
             self.surveillant_jeu.dernier_regard = 0
-            self.voix.parler(f"Je lance {nom}. Bon jeu !")
+            self.voix.parler(f"Je lance {nom}" + (f", la copie {copie.name}" if copie else "") + ". Bon jeu !",
+                             brut=True)
             return
         # où en est mon jeu ?
         try:
@@ -2804,7 +2809,7 @@ class Aria:
             return ""
         return aria_jeu.contexte_modele(r)
 
-    def lancer_compilation(self) -> bool:
+    def lancer_compilation(self, copie=None) -> bool:
         if self.compilation["en_cours"]:
             return False
         self.compilation.update(en_cours=True, etape="je prépare…", resultat=None)
@@ -2812,7 +2817,7 @@ class Aria:
 
         def fil():
             try:
-                res = aria_jeu.compiler(r, lambda e: self.compilation.__setitem__("etape", e))
+                res = aria_jeu.compiler(r, lambda e: self.compilation.__setitem__("etape", e), copie)
             except aria_jeu.ErreurJeu as e:
                 res = {"ok": False, "duree": 0, "erreurs": [str(e)], "fin": []}
             self.compilation.update(resultat=res, en_cours=False, a_annoncer=True)

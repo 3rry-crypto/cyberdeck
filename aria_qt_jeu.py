@@ -39,7 +39,15 @@ class DialogueJeu(QDialog):
         self.lancer_bouton.clicked.connect(self.lancer)
         dossier.clicked.connect(self.ouvrir_dossier)
         actualiser.clicked.connect(self.actualiser)
+        from PySide6.QtWidgets import QComboBox
+        self.choix_copie = QComboBox()
+        self.choix_copie.setToolTip("Quelle copie du jeu compiler et lancer (dossier principal ou autre branche)")
+        self.liste_copies = aria_jeu.copies(self.r)
+        for c in self.liste_copies:
+            self.choix_copie.addItem(f"{c['nom']} — {c['branche']}")
         haut = QHBoxLayout()
+        haut.addWidget(QLabel("Copie :"))
+        haut.addWidget(self.choix_copie)
         haut.addWidget(self.compiler_bouton)
         haut.addWidget(self.lancer_bouton)
         haut.addWidget(dossier)
@@ -181,23 +189,29 @@ class DialogueJeu(QDialog):
                 break
         self.afficher_notes()
 
+    def copie(self):
+        i = self.choix_copie.currentIndex()
+        return self.liste_copies[i]["dossier"] if 0 <= i < len(self.liste_copies) else None
+
     def compiler(self) -> None:
-        if QMessageBox.question(self, "Compiler", f"Je compile {self.r['nom']} ?\n\ncmake --build "
+        copie = self.copie()
+        if QMessageBox.question(self, "Compiler", f"Je compile {self.r['nom']} ?\n\n{copie}\ncmake --build "
                                 f"{self.r['dossier_build']} --target {self.r['cible']}",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
             return
-        if self.moteur.lancer_compilation():
+        if self.moteur.lancer_compilation(copie):
             self.journal_compil.setPlainText("Compilation en cours…")
             self.journal_discussion(f"🔨 Compilation de {self.r['nom']} lancée.")
         self.suivre()
 
     def lancer(self) -> None:
+        copie = self.copie()
         try:
-            aria_jeu.lancer(self.r)
+            aria_jeu.lancer(self.r, copie=copie)
         except aria_jeu.ErreurJeu as e:
             QMessageBox.warning(self, "Lancer", str(e))
             return
-        self.journal_discussion(f"▶ {self.r['nom']} lancé.")
+        self.journal_discussion(f"▶ {self.r['nom']} lancé ({copie.name if copie else ''}).")
         self.suivre()
 
     def ouvrir_dossier(self) -> None:
