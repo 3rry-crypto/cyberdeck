@@ -1,0 +1,379 @@
+"""
+Encart PARAMÈTRES d'ARIA (interface Qt) : deux fenêtres en plus de la Personnalité (F9).
+
+  - Web (F11) : le journal du web (~/.config/cyberdeck/web.jsonl) en tableau : recherches et pages
+    lues, par période, avec un filtre ; double-clic pour ouvrir la page dans le navigateur.
+  - Souvenirs (F12) : le journal d'ARIA (journal.json), à lire, chercher, corriger, compléter ou
+    supprimer. Les changements passent par la liste du moteur (celle qu'ARIA utilise en direct),
+    puis sont enregistrés ; la recherche par le sens est mise à jour en arrière-plan.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
+
+import aria_core
+import aria_web
+
+CYAN, JAUNE, ROUGE, VERT, GRIS = "#3ee6ff", "#ffcb6b", "#ff5370", "#7fe07f", "#6f8fa0"
+
+STYLE_PARAMETRES = f"""
+QPushButton {{ text-align: center; }}
+QPushButton#danger {{ color: {ROUGE}; }}
+QPushButton#principal {{ color: {JAUNE}; }}
+QComboBox {{ background: #0b1420; color: white; border: 1px solid #1e6f86; border-radius: 6px; padding: 4px; }}
+QComboBox QAbstractItemView {{ background: #0b1420; color: white; selection-background-color: #1e6f86; }}
+QLabel#resume {{ color: {GRIS}; }}
+QLabel#titre_fenetre {{ color: {CYAN}; font-size: 15px; font-weight: bold; letter-spacing: 1px; }}
+"""
+
+PERIODES = [("Aujourd'hui", 0), ("Hier", -1), ("7 derniers jours", 7), ("30 derniers jours", 30), ("Tout", None)]
+
+
+def _case(texte: str, couleur: str | None = None, info: str | None = None) -> QTableWidgetItem:
+    c = QTableWidgetItem(texte)
+    if couleur:
+        c.setForeground(QColor(couleur))
+    if info:
+        c.setToolTip(info)
+    return c
+
+
+def _tableau(colonnes: list[str]) -> QTableWidget:
+    t = QTableWidget(0, len(colonnes))
+    t.setHorizontalHeaderLabels(colonnes)
+    t.setSelectionBehavior(QAbstractItemView.SelectRows)
+    t.setSelectionMode(QAbstractItemView.SingleSelection)
+    t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    t.setAlternatingRowColors(True)
+    t.verticalHeader().hide()
+    t.setWordWrap(False)
+    return t
+
+
+# --------------------------------------------------------------------------- Web
+
+class DialogueWeb(QDialog):
+    """Ce qu'ARIA a consulté sur le web, quand et pourquoi."""
+
+    def __init__(self, parent, journal=None):
+        super().__init__(parent)
+        self.journal = journal or (lambda _t: None)
+        self.setWindowTitle("🌐 Web : ce qu'ARIA a consulté")
+        self.setStyleSheet(STYLE_PARAMETRES)
+        self.resize(1100, 600)
+        self.entrees: list[dict] = []
+
+        self.periode = QComboBox()
+        for texte, _ in PERIODES:
+            self.periode.addItem(texte)
+        self.periode.setCurrentIndex(2)
+        self.filtre = QLineEdit(placeholderText="Filtrer (site, recherche, pourquoi…)")
+        actualiser = QPushButton("⟳")
+        actualiser.setToolTip("Relire le journal du web")
+        effacer = QPushButton("Effacer le journal du web…", objectName="danger")
+        self.periode.currentIndexChanged.connect(self.charger)
+        self.filtre.textChanged.connect(self.afficher)
+        actualiser.clicked.connect(self.charger)
+        effacer.clicked.connect(self.effacer)
+
+        haut = QHBoxLayout()
+        haut.addWidget(self.periode)
+        haut.addWidget(self.filtre, 1)
+        haut.addWidget(actualiser)
+        haut.addWidget(effacer)
+
+        self.table = _tableau(["Quand", "Genre", "Site", "Recherche ou adresse", "Pourquoi", "Résultat"])
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.doubleClicked.connect(self.ouvrir)
+        self.resume = QLabel(objectName="resume")
+        self.resume.setWordWrap(True)
+        etat = QLabel(objectName="resume")
+        etat.setText(("Journal actif" if aria_web.JOURNAL_ACTIF else "⚠ Journal désactivé (config.json › web › journal)")
+                     + f"  ·  mode : {'demander avant un site inconnu' if aria_web.MODE == 'demander' else 'libre'}"
+                     + (f"  ·  sites interdits : {', '.join(sorted(aria_web.INTERDITS))}" if aria_web.INTERDITS else ""))
+        aide = QLabel("Double-clic : ouvrir la page dans le navigateur  ·  Échap : fermer   "
+                      "(ARIA lit seulement : jamais de formulaire, de connexion ni d'achat)")
+        aide.setObjectName("aide")
+
+        boite = QVBoxLayout(self)
+        boite.addLayout(haut)
+        boite.addWidget(self.table, 1)
+        boite.addWidget(self.resume)
+        boite.addWidget(etat)
+        boite.addWidget(aide)
+        self.charger()
+
+    def charger(self) -> None:
+        _, jours = PERIODES[self.periode.currentIndex()]
+        minuit = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        if jours is None:
+            depuis, jusqua = None, None
+        elif jours == 0:
+            depuis, jusqua = minuit, None
+        elif jours == -1:
+            depuis, jusqua = minuit - timedelta(days=1), minuit
+        else:
+            depuis, jusqua = minuit - timedelta(days=jours - 1), None
+        self.entrees = list(reversed(aria_web.lire_journal(depuis, jusqua)))      # les plus récents en haut
+        self.afficher()
+
+    def afficher(self) -> None:
+        cible = aria_core.normaliser(self.filtre.text())
+        visibles = [e for e in self.entrees if not cible or cible in aria_core.normaliser(
+            " ".join(str(e.get(k, "")) for k in ("site", "adresse", "pourquoi", "type", "resultat")))]
+        self.table.setRowCount(len(visibles))
+        aujourd_hui = datetime.now().date()
+        for i, e in enumerate(visibles):
+            q = e["quand"]
+            quand = f"{q:%H:%M}" if q.date() == aujourd_hui else f"{q:%d/%m %H:%M}"
+            recherche = e.get("type") == "recherche"
+            adresse = e.get("adresse", "")
+            if recherche:
+                adresse = adresse.replace("SearXNG : ", "« ", 1) + " »"
+            ok = e.get("resultat") == "lu"
+            self.table.setItem(i, 0, _case(quand))
+            self.table.setItem(i, 1, _case("🔎 recherche" if recherche else "📄 page", CYAN if recherche else None))
+            self.table.setItem(i, 2, _case(e.get("site", "")))
+            case = _case(adresse, None, e.get("adresse", ""))
+            case.setData(Qt.UserRole, "" if recherche else e.get("adresse", ""))
+            self.table.setItem(i, 3, case)
+            self.table.setItem(i, 4, _case(e.get("pourquoi", ""), GRIS, e.get("pourquoi", "")))
+            self.table.setItem(i, 5, _case(e.get("resultat", ""), VERT if ok else ROUGE))
+        self.table.resizeColumnsToContents()
+        self.table.setColumnWidth(3, max(self.table.columnWidth(3), 300))
+        self.table.setColumnWidth(4, min(self.table.columnWidth(4), 260))
+        pages = [e for e in visibles if e.get("type") != "recherche"]
+        sites: dict[str, int] = {}
+        for e in pages:
+            sites[e.get("site", "?")] = sites.get(e.get("site", "?"), 0) + 1
+        top = sorted(sites.items(), key=lambda x: -x[1])[:6]
+        self.resume.setText(f"{len(visibles) - len(pages)} recherche(s), {len(pages)} page(s)"
+                            + (f"  ·  sites les plus lus : " + ", ".join(f"{s} ({n})" for s, n in top) if top else ""))
+
+    def ouvrir(self, index) -> None:
+        adresse = self.table.item(index.row(), 3).data(Qt.UserRole) or ""
+        if adresse.startswith(("http://", "https://")):
+            QDesktopServices.openUrl(QUrl(adresse))
+
+    def effacer(self) -> None:
+        if QMessageBox.question(self, "Effacer le journal du web ?",
+                                "J'efface tout le journal du web (toutes les dates) ? C'est définitif.",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        n = aria_web.effacer_journal()
+        self.journal(f"🌐 Journal du web effacé ({n} entrée(s)).")
+        self.charger()
+
+
+# --------------------------------------------------------------------------- Souvenirs
+
+class DialogueSouvenirs(QDialog):
+    """Le journal d'ARIA : lire, chercher, corriger, ajouter, supprimer des souvenirs."""
+
+    def __init__(self, parent, moteur, journal=None):
+        super().__init__(parent)
+        self.moteur = moteur
+        self.journal_discussion = journal or (lambda _t: None)
+        self.setWindowTitle("📓 Souvenirs : le journal d'ARIA")
+        self.setStyleSheet(STYLE_PARAMETRES)
+        self.resize(1050, 640)
+        self.courant: dict | None = None
+        self.visibles: list[dict] = []
+
+        self.filtre = QLineEdit(placeholderText="Chercher dans les souvenirs…")
+        self.filtre.textChanged.connect(self.afficher)
+        nouveau = QPushButton("+ Nouveau souvenir", objectName="principal")
+        nouveau.clicked.connect(self.nouveau)
+        haut = QHBoxLayout()
+        haut.addWidget(self.filtre, 1)
+        haut.addWidget(nouveau)
+
+        self.table = _tableau(["Date", "Origine", "Souvenir"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.itemSelectionChanged.connect(self.choisir)
+
+        self.titre_edition = QLabel("Choisis un souvenir à gauche, ou « + Nouveau souvenir ».",
+                                    objectName="titre_fenetre")
+        self.titre_edition.setWordWrap(True)
+        self.texte = QPlainTextEdit()
+        self.texte.setPlaceholderText("Écris-le comme ARIA s'en souviendrait, par exemple : "
+                                      "« j3rry m'a dit que son jeu s'appelle Mana World. »")
+        self.texte.textChanged.connect(self._modifie)
+        self.enregistrer = QPushButton("Enregistrer", objectName="principal")
+        self.annuler = QPushButton("Annuler les changements")
+        self.supprimer = QPushButton("Supprimer…", objectName="danger")
+        self.enregistrer.clicked.connect(self.sauver)
+        self.annuler.clicked.connect(self.choisir)
+        self.supprimer.clicked.connect(self.effacer)
+        boutons = QHBoxLayout()
+        boutons.addWidget(self.enregistrer)
+        boutons.addWidget(self.annuler)
+        boutons.addStretch()
+        boutons.addWidget(self.supprimer)
+        edition = QWidget()
+        droite = QVBoxLayout(edition)
+        droite.setContentsMargins(6, 0, 0, 0)
+        droite.addWidget(self.titre_edition)
+        droite.addWidget(self.texte, 1)
+        droite.addLayout(boutons)
+
+        separation = QSplitter(Qt.Horizontal)
+        separation.addWidget(self.table)
+        separation.addWidget(edition)
+        separation.setSizes([620, 430])
+
+        self.resume = QLabel(objectName="resume")
+        aide = QLabel("ARIA s'appuie sur ces souvenirs pour te répondre : corrige ce qui est faux, supprime ce "
+                      "qui ne sert à rien. Les changements comptent tout de suite.  ·  Échap : fermer")
+        aide.setObjectName("aide")
+        aide.setWordWrap(True)
+        boite = QVBoxLayout(self)
+        boite.addLayout(haut)
+        boite.addWidget(separation, 1)
+        boite.addWidget(self.resume)
+        boite.addWidget(aide)
+        self._edition_active(False)
+        self.afficher()
+
+    # -- la liste ---------------------------------------------------------------
+    def souvenirs(self) -> list[dict]:
+        return self.moteur.journal            # toujours la liste actuelle du moteur
+
+    def afficher(self, garder: dict | None = None) -> None:
+        cible = aria_core.normaliser(self.filtre.text())
+        tous = self.souvenirs()
+        visibles = [e for e in reversed(tous) if not cible or cible in aria_core.normaliser(e.get("resume", ""))]
+        self.visibles = visibles             # Qt copierait un dict rangé dans une case : on garde la liste ici
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(visibles))
+        ligne_gardee = -1
+        for i, e in enumerate(visibles):
+            source = {"dicte": "dicté", "ecrit": "écrit"}.get(e.get("source", ""), "conversation")
+            if e.get("modifie_le"):
+                source += " ✎"
+            self.table.setItem(i, 0, _case(aria_core.date_lisible(e["date"])))
+            self.table.setItem(i, 1, _case(source, JAUNE if source.startswith(("dicté", "écrit")) else GRIS,
+                                           f"modifié le {aria_core.date_lisible(e['modifie_le'])}"
+                                           if e.get("modifie_le") else None))
+            self.table.setItem(i, 2, _case(e.get("resume", ""), None, e.get("resume", "")))
+            if e is garder:
+                ligne_gardee = i
+        self.table.resizeColumnToContents(0)
+        self.table.resizeColumnToContents(1)
+        if ligne_gardee >= 0:
+            self.table.selectRow(ligne_gardee)
+        else:
+            self.table.clearSelection()
+        self.table.blockSignals(False)
+        self.choisir()                       # l'éditeur suit toujours la ligne choisie
+        self.resume.setText(f"{len(tous)} souvenir(s)" + (f", {len(visibles)} affiché(s)" if cible else "")
+                            + f"  ·  {aria_core.FICHIER_JOURNAL}")
+
+    def choisir(self) -> None:
+        lignes = self.table.selectionModel().selectedRows()
+        if not lignes:
+            self.courant = None
+            self._edition_active(False)
+            return
+        e = self.visibles[lignes[0].row()]
+        self.courant = e
+        self.titre_edition.setText(f"Souvenir du {aria_core.date_lisible(e['date'])}")
+        self.texte.blockSignals(True)
+        self.texte.setPlainText(e.get("resume", ""))
+        self.texte.blockSignals(False)
+        self._edition_active(True)
+
+    def _edition_active(self, oui: bool, nouveau: bool = False) -> None:
+        self.texte.setEnabled(oui)
+        self.enregistrer.setEnabled(False)
+        self.annuler.setEnabled(False)
+        self.supprimer.setEnabled(oui and not nouveau)
+        if not oui:
+            self.texte.blockSignals(True)
+            self.texte.clear()
+            self.texte.blockSignals(False)
+            self.titre_edition.setText("Choisis un souvenir à gauche, ou « + Nouveau souvenir ».")
+
+    def _modifie(self) -> None:
+        texte = self.texte.toPlainText().strip()
+        avant = self.courant.get("resume", "") if self.courant else ""
+        self.enregistrer.setEnabled(bool(texte) and texte != avant)
+        self.annuler.setEnabled(self.courant is not None and texte != avant)
+
+    # -- les changements --------------------------------------------------------
+    def nouveau(self) -> None:
+        self.table.clearSelection()
+        self.courant = None
+        self._edition_active(True, nouveau=True)
+        self.titre_edition.setText("Nouveau souvenir")
+        self.texte.setFocus()
+
+    def _enregistrer_journal(self, entree_a_indexer: dict | None) -> None:
+        journal = self.souvenirs()
+        aria_core.sauver_journal(journal)
+        memoire = getattr(self.moteur, "memoire_longue", None)
+        if memoire is None:
+            return
+
+        def fil():
+            try:
+                if entree_a_indexer is not None:
+                    memoire.ajouter(entree_a_indexer, journal)   # calcule son vecteur (Ollama)
+                else:
+                    memoire._sauver_cache(journal)               # retire les vecteurs devenus inutiles
+            except Exception:
+                pass
+        threading.Thread(target=fil, daemon=True).start()
+
+    def sauver(self) -> None:
+        texte = " ".join(self.texte.toPlainText().split())
+        if not texte:
+            return
+        journal = self.souvenirs()
+        if self.courant is None:
+            entree = {"date": datetime.now().isoformat(timespec="minutes"), "resume": texte, "source": "ecrit"}
+            journal.append(entree)
+            self._enregistrer_journal(entree)
+            self.journal_discussion(f"📓 Nouveau souvenir : {texte}")
+        else:
+            if not any(e is self.courant for e in journal):
+                QMessageBox.warning(self, "Souvenirs", "Ce souvenir n'existe plus (ARIA l'a oublié entre-temps).")
+                self.afficher()
+                return
+            entree = self.courant
+            entree["resume"] = texte
+            entree["modifie_le"] = datetime.now().isoformat(timespec="minutes")
+            self._enregistrer_journal(entree)
+            self.journal_discussion(f"📓 Souvenir corrigé : {texte}")
+        self.filtre.clear()
+        self.afficher(garder=entree)
+        self.choisir()
+
+    def effacer(self) -> None:
+        e = self.courant
+        if e is None:
+            return
+        apercu = e.get("resume", "")
+        apercu = apercu if len(apercu) < 220 else apercu[:220] + "…"
+        if QMessageBox.question(self, "Supprimer ce souvenir ?",
+                                f"J'oublie ce souvenir du {aria_core.date_lisible(e['date'])} ?\n\n« {apercu} »",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        journal = self.souvenirs()
+        for i, x in enumerate(journal):
+            if x is e:
+                del journal[i]
+                break
+        self._enregistrer_journal(None)
+        self.journal_discussion(f"📓 Souvenir oublié : {apercu}")
+        self.courant = None
+        self.afficher()
+        self._edition_active(False)

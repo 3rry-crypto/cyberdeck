@@ -771,7 +771,9 @@ QPushButton:hover {{ background: #1e6f86; color: white; }}
 QPushButton#applis {{ color: #9ad7a8; }}
 QPushButton#mails {{ color: #82aaff; }}
 QPushButton#agenda {{ color: {JAUNE}; }}
-QPushButton#perso {{ color: {MAGENTA}; }}
+QPushButton#perso {{ color: {MAGENTA}; text-align: center; }}
+QPushButton#web {{ color: {CYAN}; text-align: center; }}
+QPushButton#souvenirs {{ color: {VERT}; text-align: center; }}
 QPlainTextEdit, QSpinBox {{ background: #0b1420; color: white; border: 1px solid #1e6f86; border-radius: 6px;
                            padding: 4px; }}
 QCheckBox, QFormLayout QLabel {{ color: {TEXTE_DEFAUT}; }}
@@ -904,12 +906,22 @@ class FenetreAria(QMainWindow):
             grille.addWidget(b, (i - 1) // 2, (i - 1) % 2)
         droite.addLayout(grille)
         for texte, nom_objet, action in (("📅 Mon agenda (F10)", "agenda", self.ouvrir_agenda),
-                                          ("🎭 Personnalité (F9)", "perso", self.ouvrir_personnalite),
                                           ("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
                                           ("✉ Mes mails (F8)", "mails", lambda: self.parcourir_mails())):
             b = QPushButton(texte, objectName=nom_objet)
             b.clicked.connect(action)
             droite.addWidget(b)
+        droite.addWidget(self._titre_encart("PARAMÈTRES"))
+        parametres = QHBoxLayout()
+        for texte, nom_objet, action, info in (
+                ("🎭 Personnalité", "perso", self.ouvrir_personnalite, "Sa personnalité, sa créativité (F9)"),
+                ("🌐 Web", "web", self.ouvrir_web, "Ses recherches et les pages lues (F11)"),
+                ("📓 Souvenirs", "souvenirs", self.ouvrir_souvenirs, "Lire et corriger son journal (F12)")):
+            b = QPushButton(texte, objectName=nom_objet)
+            b.setToolTip(info)
+            b.clicked.connect(action)
+            parametres.addWidget(b)
+        droite.addLayout(parametres)
         raccourcis = QHBoxLayout()
         for texte in ("Visite", "Journal", "Aide"):
             b = QPushButton(texte)
@@ -927,7 +939,7 @@ class FenetreAria(QMainWindow):
         corps.addWidget(boite_droite)
 
         pied = QLabel("F1 aide · F2 état · F3 journal · F4 applications · F5 parler · F6 vérif. · "
-                      "F7 bilan · F8 mails · F9 personnalité · F10 agenda · Échap passer · Ctrl+L effacer · Ctrl+Q éteindre · "
+                      "F7 bilan · F8 mails · F9 personnalité · F10 agenda · F11 web · F12 souvenirs · Échap passer · Ctrl+L effacer · Ctrl+Q éteindre · "
                       "fermer la fenêtre = veille dans la barre des tâches", objectName="pied")
         general.addWidget(pied)
 
@@ -938,7 +950,8 @@ class FenetreAria(QMainWindow):
                                ("F3", lambda: self.envoyer("journal")),
                                ("F4", lambda: self.envoyer("mes applications")),
                                ("F7", lambda: self.envoyer("bilan")), ("F8", lambda: self.parcourir_mails()),
-                               ("F9", self.ouvrir_personnalite), ("F10", self.ouvrir_agenda)):
+                               ("F9", self.ouvrir_personnalite), ("F10", self.ouvrir_agenda),
+                               ("F11", self.ouvrir_web), ("F12", self.ouvrir_souvenirs)):
             QShortcut(QKeySequence(touche), self, activated=action)
 
         self._preparer_icone_veille()
@@ -1065,6 +1078,27 @@ class FenetreAria(QMainWindow):
             return
         journal = lambda texte: self.ecrire(Text(texte, style="yellow"))
         self._ouvrir_a_cote("dialogue_agenda", aria_qt_agenda.DialogueAgenda(self, self.moteur.config, journal))
+
+    def _ouvrir_unique(self, attribut: str, fabriquer) -> None:
+        ancien = getattr(self, attribut, None)
+        if ancien is not None and ancien.isVisible():
+            ancien.raise_()
+            ancien.activateWindow()
+            return
+        self._ouvrir_a_cote(attribut, fabriquer())
+
+    def ouvrir_web(self) -> None:
+        """Ce qu'ARIA a consulté sur le web (journal du web), en tableau."""
+        import aria_qt_parametres
+        journal = lambda texte: self.ecrire(Text(texte, style="cyan"))
+        self._ouvrir_unique("dialogue_web", lambda: aria_qt_parametres.DialogueWeb(self, journal))
+
+    def ouvrir_souvenirs(self) -> None:
+        """Le journal d'ARIA : lire, corriger, ajouter, supprimer des souvenirs."""
+        import aria_qt_parametres
+        journal = lambda texte: self.ecrire(Text(texte, style="green"))
+        self._ouvrir_unique("dialogue_souvenirs",
+                            lambda: aria_qt_parametres.DialogueSouvenirs(self, self.moteur, journal))
 
     def ouvrir_personnalite(self) -> None:
         dialogue = DialoguePersonnalite(self, self.moteur.config)

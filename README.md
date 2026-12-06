@@ -447,6 +447,13 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.40** : encart PARAMÈTRES dans la fenêtre Qt, avec trois boutons. 🎭 Personnalité (F9, comme avant).
+  🌐 Web (F11) : tout ce qu'ARIA a consulté (recherches, pages, quand, pourquoi, résultat), par période
+  et avec un filtre ; double-clic pour ouvrir la page ; effacer le journal du web après confirmation.
+  📓 Souvenirs (F12) : son journal en tableau, à chercher, corriger, compléter (« + Nouveau souvenir »)
+  ou supprimer (après confirmation) ; les changements comptent tout de suite et la recherche par le sens
+  est mise à jour (`aria_qt_parametres.py`).
+
 - **v0.39.1** : mots de passe retrouvés même quand KWallet n'est plus le trousseau par défaut
   (`aria_secrets.py`). Proton VPN a installé gnome-keyring, qui a pris la place de KWallet : les mots de
   passe des mails, rangés dans KWallet, n'étaient plus trouvés. ARIA regarde maintenant les deux.
