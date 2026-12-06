@@ -136,6 +136,122 @@ def lire_page(url: str, maxi: int = 6000) -> dict:
     return {"titre": re.sub(r"\s+", " ", p.titre).strip() or finale, "texte": texte[:maxi], "url": finale}
 
 
+# ---------------------------------------------------------------- pages longues
+# Le modèle local ne lit qu'environ 4 000 tokens d'un coup : une page longue est soit découpée en
+# morceaux (résumé par morceaux, dans aria.py), soit réduite à ses passages qui parlent de la question.
+
+MOTS_VIDES = {"le", "la", "les", "un", "une", "des", "de", "du", "et", "ou", "en", "au", "aux", "a", "est",
+              "sont", "pour", "par", "sur", "dans", "avec", "que", "qui", "quoi", "quel", "quelle", "quels",
+              "quelles", "comment", "pourquoi", "combien", "ce", "cette", "ces", "son", "sa", "ses", "il",
+              "elle", "on", "ne", "pas", "plus", "the", "of", "and", "to", "in", "is", "what", "how", "cherche",
+              "internet", "dit", "page", "moi", "mon", "ma", "mes", "tu", "je", "nous", "vous", "faut", "fait"}
+
+
+def _mots(texte: str) -> list[str]:
+    import unicodedata
+    simple = "".join(c for c in unicodedata.normalize("NFD", texte.lower()) if unicodedata.category(c) != "Mn")
+    return re.findall(r"[a-z0-9]+", simple)
+
+
+def morceaux(texte: str, taille: int = 3200) -> list[str]:
+    """Coupe un texte en morceaux d'environ `taille` caractères, aux fins de paragraphe ou de phrase."""
+    blocs, courant = [], ""
+    for para in re.split(r"(?<=[.!?…])\s+|\n+", texte):
+        if len(courant) + len(para) + 1 > taille and courant:
+            blocs.append(courant.strip())
+            courant = ""
+        while len(para) > taille:                       # un paragraphe géant : coupé net
+            blocs.append(para[:taille])
+            para = para[taille:]
+        courant += para + " "
+    if courant.strip():
+        blocs.append(courant.strip())
+    return blocs
+
+
+def squelette(texte: str, budget: int = 5500) -> str:
+    """Le plan d'une page longue, pour la résumer en un seul passage du modèle : l'introduction, les titres
+    de section et la première phrase de chaque paragraphe, répartis sur toute la page."""
+    if len(texte) <= budget:
+        return texte
+    paras = [p.strip() for p in texte.split("\n") if p.strip()]
+    intro, i = "", 0
+    while i < len(paras) and len(intro) < budget // 4:
+        intro += paras[i] + "\n"
+        i += 1
+    elements = []
+    suite = paras[i:]
+    for j, p in enumerate(suite):
+        if "modifier le code" in p or len(p) < 4:
+            continue
+        if len(p) <= 70:
+            # une ligne courte suivie d'un vrai paragraphe : un titre ; sinon une liste ou une fiche technique
+            apres = [q for q in suite[j + 1:j + 3] if "modifier le code" not in q]
+            if apres and len(apres[0]) > 150 and not p.endswith((".", ",", ";", ":")):
+                elements.append("## " + p)
+        else:
+            phrase = re.split(r"(?<=[.!?])\s", p, 1)[0]
+            elements.append(phrase[:220])
+    reste = budget - len(intro)
+    total = sum(len(e) + 1 for e in elements)
+    if total > reste:            # trop long : on en garde un sur n, partout dans la page, titres d'abord
+        titres = [e for e in elements if e.startswith("## ")]
+        if sum(len(t) + 1 for t in titres) >= reste:
+            elements = titres
+        else:
+            pas = total / max(reste - sum(len(t) + 1 for t in titres), 1)
+            gardes, cumul = [], 0.0
+            for e in elements:
+                if e.startswith("## "):
+                    gardes.append(e)
+                else:
+                    cumul += 1
+                    if cumul >= pas:
+                        gardes.append(e)
+                        cumul -= pas
+            elements = gardes
+    return (intro + "\n".join(elements))[:budget]
+
+
+def passages_pertinents(texte: str, question: str, budget: int = 1800) -> str:
+    """Les passages du texte qui parlent le plus de la question, dans l'ordre de la page, jusqu'à `budget`
+    caractères (le début de la page est toujours gardé : il dit souvent de quoi il s'agit)."""
+    if len(texte) <= budget:
+        return texte
+    mots_q = _mots(question)
+    cles = {m for m in mots_q if (len(m) >= 3 or m.isdigit()) and m not in MOTS_VIDES}
+    passages = morceaux(texte, 400)
+    if not cles or len(passages) < 3:
+        return texte[:budget]
+    import math
+    mots_p = [_mots(p) for p in passages]
+    ensembles = [set(m) for m in mots_p]
+    # un mot présent partout (le sujet de la page) compte peu ; un mot rare (« 5 », « sortie ») compte beaucoup
+    poids = {c: math.log((len(passages) + 1) / (1 + sum(c in e for e in ensembles))) + 0.1 for c in cles}
+    paires = {(a, b) for a, b in zip(mots_q, mots_q[1:]) if a in cles or b in cles}   # « pi 5 » ensemble
+    def score_de(i):
+        mots, present = mots_p[i], ensembles[i]
+        s = sum(poids[c] * (1 + 0.3 * min(mots.count(c) - 1, 3)) for c in cles if c in present)
+        s += 1.5 * sum(1 for a, b in zip(mots, mots[1:]) if (a, b) in paires)
+        return s
+    brut = [score_de(i) for i in range(len(passages))]
+    # la réponse est souvent à côté des mots de la question (un titre « Pi 5 (2023) », puis le texte) :
+    # un passage entouré de passages pertinents remonte
+    scores = [s + 0.5 * ((brut[i - 1] if i else 0) + (brut[i + 1] if i + 1 < len(brut) else 0))
+              for i, s in enumerate(brut)]
+    tete = passages[0][:300]
+    reste = budget - len(tete)
+    choisis = []
+    for i in sorted(range(1, len(passages)), key=lambda i: scores[i], reverse=True):
+        if scores[i] <= 0 or reste <= 0:
+            break
+        choisis.append(i)
+        reste -= len(passages[i]) + 5
+    if not choisis:
+        return texte[:budget]
+    return (tete + " […] " + " […] ".join(passages[i] for i in sorted(choisis)))[:budget]
+
+
 # ---------------------------------------------------------------- Wikipédia
 
 def wikipedia(sujet: str, langue: str = "fr") -> dict | None:

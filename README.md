@@ -441,6 +441,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.30** : pages longues. ARIA lit jusqu'à 40 000 caractères ; pour une question (lien collé ou
+  recherche), elle garde les passages qui en parlent au lieu du seul début ; « résume <lien> » résume
+  le plan de la page ; « résume en détail <lien> » la lit par morceaux (plus lent).
+
 - **v0.29** : recherche web avec **SearXNG** installé sur le deck (Docker, 127.0.0.1:8888 ;
   `installer_searxng.sh`), DuckDuckGo en secours ; le moteur utilisé est affiché sous les sources.
 - **v0.28** : ARIA comprend les coquilles dans les commandes (« corbeile 3 », « mes expediateurs »,

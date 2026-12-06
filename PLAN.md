@@ -47,7 +47,8 @@ PAS changer.
 ### Ses limites aujourd'hui
 - DuckDuckGo bloque parfois les robots (vérification anti-robot) : la recherche échoue alors et ARIA se
   rabat sur Wikipédia. On ne contourne pas ce blocage.
-- Le modèle local (gemma3:4b) ne lit qu'environ 4 000 tokens à la fois : les pages longues sont coupées.
+- Le modèle local (gemma3:4b) ne lit qu'environ 4 000 tokens à la fois (réglé en v0.30 : passages
+  choisis ou plan de la page, voir l'étape 2).
 - Aucune trace des sites consultés.
 
 ### Le plan, par étapes
@@ -55,8 +56,11 @@ PAS changer.
    dans Docker, sans compte ni clé). ARIA l'interroge en local (`http://127.0.0.1:8888`), il interroge
    lui-même plusieurs moteurs. Plus de blocage anti-robot, et rien ne part chez un tiers en ton nom.
    DuckDuckGo reste en secours. **Décidé le 06/12/2026 : SearXNG** (Brave Search écarté : compte et clé).
-2. **Lire les pages longues** : résumé par morceaux (chaque morceau résumé, puis les résumés
-   rassemblés), pour ne plus rien couper à cause de la limite du modèle.
+2. ✅ **FAIT (v0.30)** — **Lire les pages longues** : ARIA lit jusqu'à 40 000 caractères par page.
+   Une question → les passages qui en parlent (mots rares pondérés, passages voisins). « Résume » →
+   le plan de la page (intro, titres, première phrase des paragraphes) en un seul passage du modèle
+   (~ 1 min 30). « Résume en détail » → lecture par morceaux, 4 au plus (~ 4 min : le modèle tourne
+   sur le processeur, sans carte graphique).
 3. **Journal du web** : chaque site lu est noté dans `~/.config/cyberdeck/web.jsonl` (date, adresse,
    pourquoi). Commande « qu'as-tu consulté aujourd'hui ? ». C'est le « niveau 4 : internet surveillé ».
 4. **Liste de sites** : sites interdits (`config.json`, section web) et, si tu veux, mode « demander
