@@ -91,7 +91,7 @@ télécharger un programme.
 
 ---
 
-## 3. Noter et modifier mes rendez-vous (calendrier iCloud)
+## 3. Noter et modifier mes rendez-vous (calendrier iCloud) — ✅ FAIT (v0.37 à la voix, v0.38 fenêtre F10)
 
 **Aujourd'hui** (v0.22) : `aria_agenda.py` lit le calendrier Apple en CalDAV, en lecture seule
 (« mon agenda », « demain », « prochain rendez-vous », F10). Il réutilise le mot de passe pour app
@@ -123,6 +123,9 @@ du compte mail iCloud.
 
 Tests : faux serveur CalDAV local (ajout, modification, conflit d'ETag, suppression), puis un essai
 sur ton vrai compte, par toi, avec un RDV de test.
+
+**Reste à faire** : l'essai sur ton vrai compte iCloud (crée un RDV « test », déplace-le, supprime-le,
+regarde sur l'iPhone à chaque étape).
 
 ---
 

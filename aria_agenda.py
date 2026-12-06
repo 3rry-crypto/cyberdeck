@@ -231,7 +231,7 @@ def lire_evenements(ics: str, calendrier: str) -> list[dict]:
             elif nom == "UID":
                 courant["uid"] = valeur.strip()
             elif nom == "DESCRIPTION" and valeur.strip():
-                courant["notes"] = _texte_ics(valeur)
+                courant["notes"] = _texte_ics(valeur.replace("\\n", "\n"))
     return [e for e in evenements if not e.get("annule")]
 
 
@@ -416,12 +416,14 @@ def _lire_ics(evt: dict, auth) -> tuple[str, str]:
 
 
 def modifier(evt: dict, debut: datetime | None = None, fin: datetime | None = None,
-             titre: str | None = None, lieu: str | None = None) -> dict:
-    """Déplace / renomme le RDV, en gardant tout le reste du .ics (alarmes, notes…). PUT avec If-Match."""
+             titre: str | None = None, lieu: str | None = None, notes: str | None = None,
+             journee: bool | None = None) -> dict:
+    """Déplace / renomme le RDV, en gardant tout le reste du .ics (alarmes…). PUT avec If-Match.
+    None = inchangé ; lieu="" ou notes="" les efface."""
     _verifier_modifiable(evt)
     auth = identifiants()
     ics, etag = _lire_ics(evt, auth)
-    journee = evt.get("journee", False)
+    journee = evt.get("journee", False) if journee is None else journee
     lignes, dans_evt, sortie, sequence = _depli(ics), False, [], 0
     for ligne in lignes:
         nom = ligne.split(":", 1)[0].split(";", 1)[0]
@@ -434,6 +436,8 @@ def modifier(evt: dict, debut: datetime | None = None, fin: datetime | None = No
                 sortie.append(f"SUMMARY:{_echapper(titre)}")
             if lieu is not None and lieu:
                 sortie.append(f"LOCATION:{_echapper(lieu)}")
+            if notes is not None and notes:
+                sortie.append(f"DESCRIPTION:{_echapper(notes)}")
             sortie += [f"SEQUENCE:{sequence + 1}", f"DTSTAMP:{_utc(datetime.now())}",
                        f"LAST-MODIFIED:{_utc(datetime.now())}"]
             dans_evt = False
@@ -445,7 +449,8 @@ def modifier(evt: dict, debut: datetime | None = None, fin: datetime | None = No
                 continue
             if debut is not None and nom in ("DTSTART", "DTEND", "DURATION"):
                 continue
-            if (titre is not None and nom == "SUMMARY") or (lieu is not None and nom == "LOCATION"):
+            if (titre is not None and nom == "SUMMARY") or (lieu is not None and nom == "LOCATION") \
+                    or (notes is not None and nom == "DESCRIPTION"):
                 continue
         sortie.append(ligne)
     corps = "\r\n".join(_plier(l) for l in sortie) + "\r\n"

@@ -69,8 +69,14 @@ ARIA lit ton calendrier Apple en CalDAV, sans bibliothèque à installer. Elle r
 pour app » de ton compte mail iCloud s'il existe ; sinon (ou si ton identifiant Apple n'est pas ton
 adresse iCloud) : `python3 configurer_agenda.py`.
 « mon agenda », « qu'est-ce que j'ai demain ? », « j'ai quoi cette semaine ? », « mon agenda mercredi »,
-« mon prochain rendez-vous », F10 ou le bouton 📅. Au premier démarrage du jour, elle annonce ce qui reste
-de prévu aujourd'hui. Elle ne modifie jamais rien dans ton calendrier.
+« mon prochain rendez-vous ». Au premier démarrage du jour, elle annonce ce qui reste de prévu aujourd'hui.
+
+Elle peut aussi écrire, toujours après ton « oui » : « note un rendez-vous chez le dentiste mardi à 14h30 »,
+« déplace le dentiste à jeudi 16h », « annule le rdv de demain matin », « remets le rendez-vous ».
+F10 (ou le bouton 📅) ouvre la fenêtre Agenda : semaine ou mois aux couleurs de tes calendriers,
+« + Nouveau RDV » (ou double-clic sur un jour vide), double-clic sur un RDV pour le modifier, Suppr pour
+le supprimer. Jamais de participants ni d'invitations ; les calendriers partagés en lecture seule (🔒),
+les RDV qui se répètent ou avec participants restent intouchables : modifie-les sur l'iPhone.
 
 ## Interface Textual
 
@@ -440,6 +446,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 `souvenirs <sujet>`, `retiens que <…>`, `efface ton journal`, `écoute`, `tais-toi`, `reparle`, `quitter`
 
 ## Historique des versions
+
+- **v0.38** : fenêtre Agenda (F10, `aria_qt_agenda.py`) : vue semaine / mois avec les couleurs des
+  calendriers iCloud, « + Nouveau RDV » (titre, date, début et fin ou journée entière, lieu, calendrier,
+  alarme, notes), double-clic pour modifier (horaire, titre, lieu, notes), Suppr pour supprimer ; chaque
+  écriture passe par une boîte de confirmation et s'affiche dans la discussion d'ARIA. Lecture et écriture
+  dans un fil à part : la fenêtre ne gèle pas. RDV verrouillés (🔒) affichés avec la raison.
 
 - **v0.37** : agenda iCloud en écriture, toujours après « oui ». « note un rendez-vous chez le dentiste
   mardi à 14h30 », « ajoute réunion Katzen le 12 décembre de 10h à 11h30 au bureau », « … rappelle-moi

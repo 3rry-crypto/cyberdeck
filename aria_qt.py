@@ -903,7 +903,7 @@ class FenetreAria(QMainWindow):
             b.clicked.connect(lambda _c=False, n=i: self.envoyer(f"lancer {n}"))
             grille.addWidget(b, (i - 1) // 2, (i - 1) % 2)
         droite.addLayout(grille)
-        for texte, nom_objet, action in (("📅 Mon agenda (F10)", "agenda", lambda: self.envoyer("mon agenda")),
+        for texte, nom_objet, action in (("📅 Mon agenda (F10)", "agenda", self.ouvrir_agenda),
                                           ("🎭 Personnalité (F9)", "perso", self.ouvrir_personnalite),
                                           ("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
                                           ("✉ Mes mails (F8)", "mails", lambda: self.parcourir_mails())):
@@ -938,7 +938,7 @@ class FenetreAria(QMainWindow):
                                ("F3", lambda: self.envoyer("journal")),
                                ("F4", lambda: self.envoyer("mes applications")),
                                ("F7", lambda: self.envoyer("bilan")), ("F8", lambda: self.parcourir_mails()),
-                               ("F9", self.ouvrir_personnalite), ("F10", lambda: self.envoyer("mon agenda"))):
+                               ("F9", self.ouvrir_personnalite), ("F10", self.ouvrir_agenda)):
             QShortcut(QKeySequence(touche), self, activated=action)
 
         self._preparer_icone_veille()
@@ -1055,6 +1055,16 @@ class FenetreAria(QMainWindow):
         dialogue.show()
         dialogue.raise_()
         dialogue.activateWindow()
+
+    def ouvrir_agenda(self) -> None:
+        """La fenêtre Agenda (semaine / mois, nouveau RDV, modifier, supprimer ; tout après confirmation)."""
+        import aria_qt_agenda
+        if getattr(self, "dialogue_agenda", None) is not None and self.dialogue_agenda.isVisible():
+            self.dialogue_agenda.raise_()
+            self.dialogue_agenda.activateWindow()
+            return
+        journal = lambda texte: self.ecrire(Text(texte, style="yellow"))
+        self._ouvrir_a_cote("dialogue_agenda", aria_qt_agenda.DialogueAgenda(self, self.moteur.config, journal))
 
     def ouvrir_personnalite(self) -> None:
         dialogue = DialoguePersonnalite(self, self.moteur.config)
