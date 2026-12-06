@@ -34,7 +34,8 @@ try:
     from PySide6.QtCore import QEventLoop, QObject, QRectF, QSize, Qt, QTimer, Signal, Slot
     from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPen,
                                QPixmap, QRadialGradient, QShortcut, QTextCursor)
-    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QGridLayout, QHBoxLayout,
+    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
+                                   QFormLayout, QPlainTextEdit, QSlider, QSpinBox, QGridLayout, QHBoxLayout,
                                    QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
                                    QMainWindow, QMenu, QPushButton,
                                    QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
@@ -545,6 +546,102 @@ class DialogueApplications(QDialog):
             super().keyPressEvent(e)
 
 
+class DialoguePersonnalite(QDialog):
+    """Programmer la personnalité d'ARIA. Les réglages vont dans ~/.config/cyberdeck/reglages_perso.json
+    (hors du dépôt : « git pull » ne les écrase jamais) et s'appliquent tout de suite."""
+    enregistre = Signal(bool)   # True : « Enregistrer et tester »
+
+    def __init__(self, parent, config: dict):
+        super().__init__(parent)
+        self.setWindowTitle("🎭 Personnalité d'ARIA")
+        self.resize(820, 720)
+        perso = config.get("personnalite", {})
+        ia = config.get("ia_locale", {})
+
+        self.nom = QLineEdit(config.get("nom_ia", "ARIA"))
+        self.deck = QLineEdit(config.get("nom_deck", "CYBERDECK-01"))
+        self.caractere = QLineEdit(perso.get("caractere", "calme et serviable"))
+        self.caractere.setPlaceholderText("ex. : calme, serviable, un peu mystérieuse, avec une touche d'humour")
+        self.tutoiement = QCheckBox("Elle te tutoie (décoché : vouvoiement)")
+        self.tutoiement.setChecked(perso.get("tutoiement", True))
+        self.histoire = QPlainTextEdit("\n".join(perso.get("histoire", [])))
+        self.histoire.setPlaceholderText("Une phrase par ligne. {ia} = son nom, {utilisateur} = toi, {deck} = le deck.")
+        self.histoire.setMinimumHeight(220)
+
+        self.creativite = QSlider(Qt.Horizontal)
+        self.creativite.setRange(0, 100)
+        self.creativite.setValue(round(ia.get("creativite", 0.5) * 100))
+        self.etiquette_creativite = QLabel()
+        self.creativite.valueChanged.connect(self._maj_creativite)
+        self._maj_creativite(self.creativite.value())
+        self.longueur = QSpinBox()
+        self.longueur.setRange(60, 600)
+        self.longueur.setSingleStep(20)
+        self.longueur.setValue(ia.get("longueur_max", 200))
+        self.longueur.setSuffix(" jetons (≈ mots)")
+        self.vitesse = QSlider(Qt.Horizontal)
+        self.vitesse.setRange(0, 50)   # millisecondes par lettre
+        self.vitesse.setValue(round(config.get("vitesse_texte", 0.02) * 1000))
+        self.etiquette_vitesse = QLabel()
+        self.vitesse.valueChanged.connect(self._maj_vitesse)
+        self._maj_vitesse(self.vitesse.value())
+
+        def ligne(curseur, etiquette):
+            boite = QHBoxLayout()
+            boite.addWidget(curseur, 1)
+            etiquette.setMinimumWidth(190)
+            boite.addWidget(etiquette)
+            return boite
+
+        formulaire = QFormLayout()
+        formulaire.addRow("Son nom", self.nom)
+        formulaire.addRow("Nom du deck", self.deck)
+        formulaire.addRow("Caractère", self.caractere)
+        formulaire.addRow("", self.tutoiement)
+        formulaire.addRow("Son histoire\n(ce qu'elle sait\nd'elle-même)", self.histoire)
+        formulaire.addRow("Créativité", ligne(self.creativite, self.etiquette_creativite))
+        formulaire.addRow("Longueur des réponses", self.longueur)
+        formulaire.addRow("Vitesse d'écriture", ligne(self.vitesse, self.etiquette_vitesse))
+
+        aide = QLabel("Ces réglages restent sur ton deck (~/.config/cyberdeck/reglages_perso.json) et passent "
+                      "avant config.json. Elle les applique dès sa prochaine réponse ; le nom affiché dans la "
+                      "fenêtre change au prochain démarrage.")
+        aide.setObjectName("aide")
+        aide.setWordWrap(True)
+        boutons = QDialogButtonBox()
+        tester = boutons.addButton("Enregistrer et lui parler", QDialogButtonBox.AcceptRole)
+        enregistrer = boutons.addButton("Enregistrer", QDialogButtonBox.AcceptRole)
+        annuler = boutons.addButton("Annuler", QDialogButtonBox.RejectRole)
+        tester.clicked.connect(lambda: self.enregistre.emit(True))
+        enregistrer.clicked.connect(lambda: self.enregistre.emit(False))
+        annuler.clicked.connect(self.reject)
+
+        boite = QVBoxLayout(self)
+        boite.addLayout(formulaire)
+        boite.addWidget(aide)
+        boite.addWidget(boutons)
+
+    def _maj_creativite(self, v: int) -> None:
+        mot = "précise, prévisible" if v < 30 else "équilibrée" if v < 65 else "imaginative, surprenante"
+        self.etiquette_creativite.setText(f"{v / 100:.2f} — {mot}")
+
+    def _maj_vitesse(self, v: int) -> None:
+        self.etiquette_vitesse.setText("instantanée" if v == 0 else f"{v} ms par lettre")
+
+    def reglages(self) -> dict:
+        return {
+            "nom_ia": self.nom.text().strip() or "ARIA",
+            "nom_deck": self.deck.text().strip() or "CYBERDECK-01",
+            "vitesse_texte": self.vitesse.value() / 1000,
+            "personnalite": {
+                "caractere": self.caractere.text().strip() or "calme et serviable",
+                "tutoiement": self.tutoiement.isChecked(),
+                "histoire": [l.strip() for l in self.histoire.toPlainText().splitlines() if l.strip()],
+            },
+            "ia_locale": {"creativite": self.creativite.value() / 100, "longueur_max": self.longueur.value()},
+        }
+
+
 class DialogueMails(QDialog):
     """Tableau des mails, fenêtre indépendante (ARIA reste accessible)."""
     choisi = Signal(object)
@@ -621,6 +718,11 @@ QPushButton {{ background: #0d1a26; color: {CYAN}; border: 1px solid #1e6f86; bo
 QPushButton:hover {{ background: #1e6f86; color: white; }}
 QPushButton#applis {{ color: #9ad7a8; }}
 QPushButton#mails {{ color: #82aaff; }}
+QPushButton#agenda {{ color: {JAUNE}; }}
+QPushButton#perso {{ color: {MAGENTA}; }}
+QPlainTextEdit, QSpinBox {{ background: #0b1420; color: white; border: 1px solid #1e6f86; border-radius: 6px;
+                           padding: 4px; }}
+QCheckBox, QFormLayout QLabel {{ color: {TEXTE_DEFAUT}; }}
 QPushButton.raccourci {{ background: #1a1030; color: {MAGENTA}; border-color: #5a3d8a; text-align: center; }}
 QPushButton#ecouter {{ background: #0d2a1a; color: {VERT}; border-color: #2a6a3a; text-align: center; }}
 QTableWidget {{ background: {FOND}; color: {TEXTE_DEFAUT}; gridline-color: #14303c;
@@ -729,7 +831,9 @@ class FenetreAria(QMainWindow):
             b.clicked.connect(lambda _c=False, n=i: self.envoyer(f"lancer {n}"))
             grille.addWidget(b, (i - 1) // 2, (i - 1) % 2)
         droite.addLayout(grille)
-        for texte, nom_objet, action in (("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
+        for texte, nom_objet, action in (("📅 Mon agenda (F10)", "agenda", lambda: self.envoyer("mon agenda")),
+                                          ("🎭 Personnalité (F9)", "perso", self.ouvrir_personnalite),
+                                          ("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
                                           ("✉ Mes mails (F8)", "mails", lambda: self.parcourir_mails())):
             b = QPushButton(texte, objectName=nom_objet)
             b.clicked.connect(action)
@@ -751,7 +855,7 @@ class FenetreAria(QMainWindow):
         corps.addWidget(boite_droite)
 
         pied = QLabel("F1 aide · F2 état · F3 journal · F4 applications · F5 parler · F6 vérif. · "
-                      "F7 bilan · F8 mails · Échap passer · Ctrl+L effacer · Ctrl+Q éteindre · "
+                      "F7 bilan · F8 mails · F9 personnalité · F10 agenda · Échap passer · Ctrl+L effacer · Ctrl+Q éteindre · "
                       "fermer la fenêtre = veille dans la barre des tâches", objectName="pied")
         general.addWidget(pied)
 
@@ -761,7 +865,8 @@ class FenetreAria(QMainWindow):
                                ("F1", lambda: self.envoyer("aide")), ("F2", lambda: self.envoyer("état")),
                                ("F3", lambda: self.envoyer("journal")),
                                ("F4", lambda: self.envoyer("mes applications")),
-                               ("F7", lambda: self.envoyer("bilan")), ("F8", lambda: self.parcourir_mails())):
+                               ("F7", lambda: self.envoyer("bilan")), ("F8", lambda: self.parcourir_mails()),
+                               ("F9", self.ouvrir_personnalite), ("F10", lambda: self.envoyer("mon agenda"))):
             QShortcut(QKeySequence(touche), self, activated=action)
 
         self._preparer_icone_veille()
@@ -875,6 +980,26 @@ class FenetreAria(QMainWindow):
         dialogue.show()
         dialogue.raise_()
         dialogue.activateWindow()
+
+    def ouvrir_personnalite(self) -> None:
+        dialogue = DialoguePersonnalite(self, self.moteur.config)
+        dialogue.enregistre.connect(lambda tester: self.appliquer_personnalite(dialogue, tester))
+        self._ouvrir_a_cote("dialogue_perso", dialogue)
+
+    def appliquer_personnalite(self, dialogue: "DialoguePersonnalite", tester: bool) -> None:
+        nouveaux = dialogue.reglages()
+        perso = aria_core.lire_reglages_perso()
+        aria_core._fusionner(perso, nouveaux)
+        aria_core.sauver_reglages_perso(perso)
+        aria_core._fusionner(self.moteur.config, nouveaux)        # appliqué tout de suite
+        cerveau = self.moteur.cerveau
+        cerveau.creativite = nouveaux["ia_locale"]["creativite"]
+        cerveau.longueur_max = nouveaux["ia_locale"]["longueur_max"]
+        dialogue.accept()
+        self.ecrire(Text("🎭 Personnalité enregistrée (~/.config/cyberdeck/reglages_perso.json).", style="magenta"))
+        if tester:
+            self.envoyer("Présente-toi en deux phrases, avec ta nouvelle personnalité.")
+        self._revenir_a_aria()
 
     def _revenir_a_aria(self) -> None:
         self.raise_()

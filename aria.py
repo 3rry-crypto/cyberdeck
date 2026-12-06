@@ -26,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import chain
 from pathlib import Path
 
@@ -48,6 +48,7 @@ from aria_outils import Outils, est_oui
 from aria_voix import (VOCABULAIRE_DE_BASE, corriger_vocabulaire,
                        DecoupeurPhrases, Ecoute, Parole, contexte_ecoute,
                        prononciation_utilisateur)
+import aria_agenda
 import aria_mail
 import aria_meteo
 import aria_rappels
@@ -313,6 +314,13 @@ class Aria:
               "annule le rappel", "annule les rappels", "annule mes rappels", "annule le minuteur",
               "annule les minuteurs", "supprime le rappel", "supprime les rappels", "efface les rappels",
               "annule mon rappel", "arrete le minuteur"], self.cmd_rappels),
+            (["mon agenda", "mon calendrier", "lis mon agenda", "mes rendez vous", "mon rendez vous",
+              "prochain rendez vous", "prochain rdv", "mes rdv", "mon emploi du temps", "mon planning",
+              "programme de la journee", "programme de demain", "qu est ce que j ai aujourd hui",
+              "qu est ce que j ai demain", "qu est ce que j ai de prevu", "j ai quoi aujourd hui",
+              "j ai quoi demain", "j ai quoi de prevu", "j ai quoi cette semaine", "qu est ce qui est prevu",
+              "ce qui est prevu", "de prevu", "je suis libre", "suis je libre", "dans mon agenda",
+              "agenda", "calendrier"], self.cmd_agenda),
             (["mes applications", "applications installees", "liste des applications",
               "quelles applications", "toutes les applications", "mes applis", "mes logiciels"],
              self.cmd_applications),
@@ -403,6 +411,7 @@ class Aria:
                                  f"{self.journal[-1]['resume']}", style="dim", brut=True)
             self.resume_demarrage(capteurs)
             self.meteo_du_jour()
+            self.agenda_du_jour()
 
         self.verifier_cerveau()
         if self.voix_active:
@@ -533,7 +542,7 @@ class Aria:
                     or fonction in (self.cmd_nom, self.cmd_prononciation, self.cmd_oublier_souvenir,
                                     self.cmd_mon_nom, self.cmd_ville, self.cmd_meteo,
                                     self.cmd_mails, self.cmd_lire_mail, self.cmd_resumer_mail,
-                                    self.cmd_mails_suivis,
+                                    self.cmd_mails_suivis, self.cmd_agenda,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -1326,6 +1335,58 @@ class Aria:
                       f"{j['pluie']} %" if j["pluie"] is not None else "")
         console.print(t)
         self.voix.parler(aria_meteo.bulletin(d, ville["nom"], jour))
+
+    def cmd_agenda(self, phrase: str) -> None:
+        """« mon agenda », « qu'est-ce que j'ai demain ? », « mon prochain rendez-vous »… (iCloud, lecture seule)."""
+        debut, fin, quand = aria_agenda.periode_demandee(phrase)
+        try:
+            with console.status("[cyan]📅 Je regarde ton agenda iCloud…[/]", spinner="dots"):
+                evts = aria_agenda.evenements(debut.astimezone(), fin.astimezone())
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        if quand == "prochain":
+            evts = [e for e in evts if not e["journee"]] or evts
+            if not evts:
+                self.voix.parler("Je ne vois aucun rendez-vous dans les deux prochains mois.", brut=True)
+                return
+            e = evts[0]
+            jour = aria_agenda.jour_lisible(e["debut"].date())
+            self.voix.parler(f"Ton prochain rendez-vous : {jour}, {aria_agenda.decrire(e)}.", brut=True)
+            return
+        if not evts:
+            self.voix.parler(f"Rien de prévu {quand} dans ton agenda.", brut=True)
+            return
+        jours: dict = {}
+        for e in evts:
+            jours.setdefault(e["debut"].date(), []).append(e)
+        if len(jours) == 1:
+            n = len(evts)
+            texte = (f"{quand.capitalize()}, tu as {n} chose{'s' if n > 1 else ''} de prévue{'s' if n > 1 else ''} : "
+                     + " ; ".join(aria_agenda.decrire(e) for e in evts) + ".")
+        else:
+            texte = f"{quand.capitalize()} : " + " — ".join(
+                aria_agenda.jour_lisible(j).capitalize() + " : " + " ; ".join(aria_agenda.decrire(e) for e in liste)
+                for j, liste in jours.items()) + "."
+        self.voix.parler(texte, brut=True)
+
+    def agenda_du_jour(self) -> None:
+        """Au premier démarrage de la journée : ce qui reste de prévu aujourd'hui (si l'agenda est relié)."""
+        aujourd_hui = datetime.now().date().isoformat()
+        if self.memoire.get("agenda_du") == aujourd_hui or not aria_agenda.identifiants():
+            return
+        maintenant = datetime.now()
+        minuit = (maintenant + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            evts = aria_agenda.evenements(maintenant.astimezone(), minuit.astimezone())
+        except aria_agenda.ErreurAgenda:
+            return   # pas d'internet ou pas d'accès : on n'insiste pas au démarrage
+        self.memoire["agenda_du"] = aujourd_hui
+        if evts:
+            self.voix.parler("📅 Aujourd'hui dans ton agenda : " + " ; ".join(aria_agenda.decrire(e) for e in evts)
+                             + ".", style="cyan", brut=True)
+        else:
+            self.voix.parler("📅 Rien d'autre de prévu aujourd'hui dans ton agenda.", style="dim", brut=True)
 
     def meteo_du_jour(self) -> None:
         """Au premier démarrage de la journée : la météo en deux phrases."""

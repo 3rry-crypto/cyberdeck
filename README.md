@@ -14,6 +14,8 @@
 | `aria.py` | Interface terminal classique (rich) et commandes d'ARIA |
 | `aria_tui.py` | Interface plein écran (Textual), réutilise `aria.py` |
 | `aria_qt.py` | Interface graphique (Qt) avec visage animé, réutilise `aria.py` |
+| `aria_agenda.py` | Lecture de l'agenda iCloud (CalDAV, lecture seule) |
+| `configurer_agenda.py` | Donne à ARIA l'accès à l'agenda iCloud (identifiant Apple + mot de passe pour app) |
 | `config.json` | Personnalité, programmes, visite, connaissances |
 | `demarrage.sh` | Lancement automatique à l'ouverture de session KDE |
 
@@ -47,6 +49,20 @@ les yeux clignent, un halo magenta pulse quand ARIA réfléchit. Sans portraits,
 holographique simple est dessiné à la place.
 
 `./demarrage.sh --qt` la lance à l'ouverture de session (sans terminal).
+
+**Personnalité (F9)** : son nom, son caractère, tutoiement ou vouvoiement, son histoire (une phrase par
+ligne, `{ia}`, `{utilisateur}`, `{deck}`), sa créativité, la longueur de ses réponses et la vitesse
+d'écriture. Enregistré dans `~/.config/cyberdeck/reglages_perso.json`, **hors du dépôt** (un `git pull`
+ne l'écrase jamais), appliqué dès sa réponse suivante. Pour revenir aux réglages d'origine : supprimer ce fichier.
+
+## Agenda iCloud (lecture seule)
+
+ARIA lit ton calendrier Apple en CalDAV, sans bibliothèque à installer. Elle réutilise le « mot de passe
+pour app » de ton compte mail iCloud s'il existe ; sinon (ou si ton identifiant Apple n'est pas ton
+adresse iCloud) : `python3 configurer_agenda.py`.
+« mon agenda », « qu'est-ce que j'ai demain ? », « j'ai quoi cette semaine ? », « mon agenda mercredi »,
+« mon prochain rendez-vous », F10 ou le bouton 📅. Au premier démarrage du jour, elle annonce ce qui reste
+de prévu aujourd'hui. Elle ne modifie jamais rien dans ton calendrier.
 
 ## Interface Textual
 
@@ -325,6 +341,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.22** : agenda iCloud en lecture seule (`aria_agenda.py`, `configurer_agenda.py`, « mon agenda », « demain », « prochain rendez-vous », annonce du jour) ; éditeur de personnalité dans l'interface Qt (F9), réglages dans `~/.config/cyberdeck/reglages_perso.json` ; créativité du modèle réglable.
 - **v0.21.1** : catégories surveillées par sujet : « préviens-moi des alertes de sécurité » (nouvel appareil, connexion, mot de passe…) et « préviens-moi des livraisons et des achats » (commande, colis, expédié, facture… ; les publicités sont écartées).
 - **v0.21** : expéditeurs suivis : « préviens-moi des mails de LinkedIn » (voix + notification à l'arrivée, même annonces coupées), « mes alertes mail », « ne me préviens plus des mails de … » (liste dans memoire.json).
 - **v0.20.9** : ARIA sait qu'elle connaît déjà son opérateur (plus de « enchantée » quand son journal a des souvenirs).

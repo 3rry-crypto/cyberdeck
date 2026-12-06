@@ -36,10 +36,12 @@ DOSSIER = Path(__file__).resolve().parent
 FICHIER_CONFIG = DOSSIER / "config.json"
 DOSSIER_MEMOIRE = Path.home() / ".config" / "cyberdeck"
 FICHIER_MEMOIRE = DOSSIER_MEMOIRE / "memoire.json"
+# Réglages personnels (éditeur de personnalité) : HORS du dépôt, ils s'ajoutent à config.json.
+FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.21.1"
+VERSION = "0.22"
 
 
 def utiliser_venv() -> None:
@@ -79,9 +81,32 @@ MESSAGE_DEJA_LANCEE = ("ARIA est déjà en marche dans une autre fenêtre.\n"
                        "Pour voir laquelle tourne :  pgrep -af aria")
 
 
+def _fusionner(base: dict, ajout: dict) -> dict:
+    for cle, valeur in ajout.items():
+        if isinstance(valeur, dict) and isinstance(base.get(cle), dict):
+            _fusionner(base[cle], valeur)
+        else:
+            base[cle] = valeur
+    return base
+
+
+def lire_reglages_perso() -> dict:
+    try:
+        return json.loads(FICHIER_REGLAGES_PERSO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def sauver_reglages_perso(reglages: dict) -> None:
+    DOSSIER_MEMOIRE.mkdir(parents=True, exist_ok=True)
+    FICHIER_REGLAGES_PERSO.write_text(json.dumps(reglages, indent=2, ensure_ascii=False) + "\n",
+                                      encoding="utf-8")
+
+
 def charger_config() -> dict:
+    """config.json (dans le dépôt), complété par les réglages personnels de l'éditeur de personnalité."""
     with open(FICHIER_CONFIG, encoding="utf-8") as f:
-        return json.load(f)
+        return _fusionner(json.load(f), lire_reglages_perso())
 
 
 def charger_memoire() -> dict:
@@ -364,6 +389,7 @@ class Cerveau:
         self.adresse = reglages.get("adresse", "http://localhost:11434").rstrip("/")
         self.souvenirs = reglages.get("souvenirs", 6)          # échanges retenus
         self.longueur_max = reglages.get("longueur_max", 200)  # tokens par réponse
+        self.creativite = reglages.get("creativite", 0.5)      # « temperature » du modèle
         self.historique: list[dict] = []   # mémoire courte (fil de la conversation)
         self.session: list[dict] = []      # toute la session, pour le journal
 
@@ -479,7 +505,7 @@ class Cerveau:
             "model": self.modele,
             "messages": messages,
             "stream": True,
-            "options": {"num_predict": self.longueur_max, "temperature": 0.5},
+            "options": {"num_predict": self.longueur_max, "temperature": self.creativite},
         }).encode("utf-8")
         req = urllib.request.Request(self.adresse + "/api/chat", data=corps,
                                      headers={"Content-Type": "application/json"})
