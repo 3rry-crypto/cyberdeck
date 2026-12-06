@@ -99,15 +99,10 @@ def enregistrer_mot_de_passe(compte: dict, mot_de_passe: str) -> str:
 
 
 def mot_de_passe(compte: dict) -> str | None:
-    if shutil.which("secret-tool"):
-        try:
-            r = subprocess.run(["secret-tool", "lookup", "service", SERVICE, "compte", compte["adresse"]],
-                               capture_output=True, text=True, timeout=30)
-            if r.returncode == 0 and r.stdout:
-                return r.stdout.rstrip("\n")
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return _secrets_fichier().get(compte["adresse"])
+    """Trousseau par défaut, puis KWallet même s'il n'est plus le trousseau par défaut, puis le fichier 600."""
+    import aria_secrets
+    return (aria_secrets.chercher({"service": SERVICE, "compte": compte["adresse"]})
+            or _secrets_fichier().get(compte["adresse"]))
 
 
 def oublier_mot_de_passe(compte: dict) -> None:

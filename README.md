@@ -447,6 +447,10 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.39.1** : mots de passe retrouvés même quand KWallet n'est plus le trousseau par défaut
+  (`aria_secrets.py`). Proton VPN a installé gnome-keyring, qui a pris la place de KWallet : les mots de
+  passe des mails, rangés dans KWallet, n'étaient plus trouvés. ARIA regarde maintenant les deux.
+
 - **v0.39** : mise à la corbeille plus robuste. Si un serveur refuse le déplacement (vu sur une boîte
   Gmail), ARIA passe par une copie dans la corbeille puis retire ces mails seulement ; si le serveur
   dit qu'il est trop sollicité, elle attend 30 s et réessaie. Les refus sont notés dans

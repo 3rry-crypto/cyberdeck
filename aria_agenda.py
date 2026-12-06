@@ -55,14 +55,11 @@ def _identifiants_propres() -> tuple[str, str] | None:
     except (OSError, ValueError):
         reglages = {}
     ident = reglages.get("identifiant")
-    if not ident or not shutil.which("secret-tool"):
+    if not ident:
         return None
-    try:
-        r = subprocess.run(["secret-tool", "lookup", "service", SERVICE, "compte", ident],
-                           capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (ident, r.stdout.rstrip("\n")) if r.returncode == 0 and r.stdout else None
+    import aria_secrets
+    mdp = aria_secrets.chercher({"service": SERVICE, "compte": ident})
+    return (ident, mdp) if mdp else None
 
 
 def identifiants() -> tuple[str, str] | None:
