@@ -2362,7 +2362,11 @@ class Aria:
             titre = " ".join(dernier["question"].split()[:8]) or "Réponse d'ARIA"
             texte = f"# {titre}\n\n{dernier['reponse'].strip()}\n"
         else:
-            if contient(phrase, self.MOTS_DOC_RESUME):
+            sujet = aria_document.extraire_sujet(original)
+            # « résume tes suggestions dans un md », « fais un bilan en md » (sans sujet) = compte rendu
+            if contient(phrase, self.MOTS_DOC_RESUME) or (
+                    not sujet and re.search(r"\b(resum|recap|bilan|compte rendu|synthese|tes sugg?estions|tes idees)",
+                                            phrase)):
                 if not session:
                     self.voix.parler("On n'a pas encore discuté dans cette session : rien à résumer.")
                     return
@@ -2370,9 +2374,6 @@ class Aria:
                 echanges = aria_document.conversation(session)
                 consigne = aria_document.consigne_resume(echanges, utilisateur, self.faits_document(echanges))
             else:
-                m = re.search(r"\b(?:sur|à propos d(?:e|u|es|')|a propos d(?:e|u|es|')|au sujet d(?:e|u|es|'))\s*(.+)$",
-                              original, re.I)
-                sujet = m.group(1).strip(" .?!»«\"") if m else ""
                 if not sujet:
                     self.voix.parler("Sur quel sujet ? Par exemple : « fais-moi un md sur les quartiers de "
                                      "Mana World », « mets ta réponse dans un md » ou « résume notre discussion "
@@ -2906,7 +2907,8 @@ class Aria:
         """L'état réel du jeu pour le modèle, seulement quand le message en parle."""
         r = aria_jeu.reglages(self.config)
         mots = normaliser(message)
-        cles = ["jeu", "mana", "echo", "commit", "branche", "compil", "code", "dev", "niveau", "quete"]
+        cles = ["jeu", "mana", "echo", "commit", "branche", "compil", "code", "dev", "niveau", "quete",
+                "radio", "pirate", "lunetube", "gameplay", "personnage", "pnj", "deck", "wraith", "lore"]
         if not any(re.search(rf"\b{c}", mots) for c in cles):
             return ""
         return aria_jeu.contexte_modele(r)

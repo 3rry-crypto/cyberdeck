@@ -475,6 +475,7 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
   lui interdit d'annoncer un fichier. Un document qui parle du jeu reçoit les personnages, l'état du
   dépôt et les notes. Personnages du jeu dans le prompt fixe (config.json › jeu › personnages) :
   Écho est un homme (« il ») et ce n'est pas toi.
+- **v0.47.2** : « fais un md au niveau du gameplay » et « résume tes suggestions dans un md » répondaient « Sur quel sujet ? » : le sujet se lit aussi après « au niveau de », « concernant », « côté »…, et « tes suggestions / tes idées » donne le compte rendu. Les idées de jeu notées dans PLAN.md (radio pirate…) lui sont données quand on parle du jeu, pour qu'elle n'invente plus. Elle ne dit plus avoir « mis en place » ou testé quoi que ce soit. Accord avec toi : config.json › personnalite › genre_operateur (« m », « f » ou vide = tournures neutres, plus de « tu es sûre »).
 
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,

@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.47.1"
+VERSION = "0.47.2"
 
 
 def utiliser_venv() -> None:
@@ -391,7 +391,9 @@ GARDE_FOUS = ("N'invente rien sur lui : parle seulement de ce qu'il vient de dir
               "contexte ; ne devine ni son humeur ni ses projets. Tu ne le vois pas : ne dis jamais qu'il a l'air "
               "fatigué, content ou autre. Ne commente l'état du deck que s'il le demande "
               "ou en cas de vrai problème (batterie sous 20 %, température au-dessus de 85 °C). Ne propose de "
-              "lancer un programme que s'il le demande.")
+              "lancer un programme que s'il le demande. Tu n'écris pas le code de ses projets (c'est lui, avec "
+              "Claude) : ne dis jamais que tu as mis en place, codé, testé ou installé quelque chose, ni que "
+              "quelque chose « fonctionne parfaitement » si tu ne l'as pas vu dans le contexte.")
 TON = ("TON : reste posée, comme une collègue de confiance, pas une admiratrice. Pas de compliments "
        "automatiques ni de phrases du genre « c'est une excellente idée », « je suis contente que », « je suis "
        "ravie que », « c'est super » ; ne dis pas que ses choix te rassurent ou t'enthousiasment. Ne commence "
@@ -519,6 +521,20 @@ class Cerveau:
                     f"Essayez : ollama pull {self.modele}")
         return None
 
+    @staticmethod
+    def accord_operateur(utilisateur: str, config: dict) -> str:
+        """Comment accorder ce qui parle de lui (config.json › personnalite › genre_operateur)."""
+        genre = normaliser(str(config.get("personnalite", {}).get("genre_operateur", "")))
+        if genre.startswith("m"):
+            return (f"{utilisateur} est un homme : accorde au masculin ce qui parle de lui "
+                    "(« tu es sûr », « tu es prêt »). ")
+        if genre.startswith("f"):
+            return (f"{utilisateur} est une femme : accorde au féminin ce qui parle d'elle "
+                    "(« tu es sûre », « tu es prête »). ")
+        return (f"Tu ne connais pas le genre de {utilisateur} : quand tu parles de lui, formule tes phrases "
+                "sans adjectif ni participe qui s'accorde, et ne lui applique jamais tes propres accords au "
+                "féminin. ")
+
     def prompt_systeme(self, config: dict, utilisateur: str, capteurs: dict | None = None,
                        souvenirs_choisis: list[dict] | None = None, journal_vide: bool = True,
                        premiere_activation: str | None = None, fiche: str = "", jeu: str = "") -> str:
@@ -556,7 +572,8 @@ class Cerveau:
             f"Tu es {config['nom_ia']}, l'intelligence artificielle domestique du cyberdeck "
             f"« {config['nom_deck']} », un ordinateur portable sous Kubuntu au style cyberpunk. "
             "Tu es de genre féminin : accorde toujours au féminin ce qui parle de toi "
-            "(« prête », « sûre », « occupée »). "
+            "(« prête », « occupée », « curieuse »). "
+            f"{self.accord_operateur(utilisateur, config)}"
             f"Ton opérateur s'appelle {utilisateur}. Tu es son guide : {perso.get('caractere', 'calme et serviable')}. "
             f"{connaissance}"
             f"{'Tu le tutoies toujours.' if perso.get('tutoiement', True) else 'Tu le vouvoies toujours.'} "

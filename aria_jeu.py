@@ -292,6 +292,35 @@ def resume(e: dict, liste_notes: list[dict], court: bool = False) -> str:
     return " ".join(morceaux)
 
 
+def idees_du_plan(maxi: int = 450) -> list[str]:
+    """Les idées notées pour le jeu dans PLAN.md (« 7. **Radio pirate dans Mana World** — … »), résumées."""
+    try:
+        lignes = (Path(__file__).parent / "PLAN.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    idees, courante = [], None
+    for ligne in lignes:
+        m = re.match(r"^\d+\. \*\*(.+?)\*\*(.*)$", ligne)
+        if m:
+            # seulement les idées de jeu à venir : pas les chantiers faits ou en cours (notes de travail)
+            courante = [m.group(1), m.group(2).lstrip(" —-:")] \
+                if (re.search(r"mana world|écho|echo|jeu", m.group(1), re.I)
+                    and not re.search(r"FAIT|EN COURS", m.group(2))) else None
+            if courante:
+                idees.append(courante)
+        elif courante is not None and ligne.startswith("   "):
+            courante.append(ligne.strip(" -"))
+        elif not ligne.strip() or not ligne.startswith(" "):
+            courante = None
+    def vers_lui(t: str) -> str:   # le plan est écrit pour lui (« ton idée ») ; pour ARIA, « toi » = elle-même
+        for avant, apres in (("par toi", "par lui"), ("ton idée", "son idée"), ("tes amis", "ses amis"),
+                             ("chez toi", "chez lui"), ("à toi", "à lui"), ("ton jeu", "son jeu"),
+                             ("ton deck", "son deck"), ("ton ", "son "), ("tes ", "ses "), ("toi", "lui")):
+            t = re.sub(rf"\b{avant}\b" if avant.strip() == avant else rf"\b{avant}", apres, t)
+        return t
+    return [vers_lui(f"{i[0]} : {' '.join(i[1:]).replace('**', '')}")[:maxi] for i in idees]
+
+
 def contexte_modele(r: dict) -> str:
     """Une ligne pour le contexte du modèle quand tu parles de ton jeu ("" si indisponible)."""
     try:
@@ -304,4 +333,8 @@ def contexte_modele(r: dict) -> str:
              f"{', ' + str(len(e['modifies'])) + ' fichier(s) modifié(s) non commités' if e['modifies'] else ''}.")
     if n:
         texte += " Ses notes de développement : " + " ; ".join(f"« {x['texte']} »" for x in n) + "."
+    idees = idees_du_plan()
+    if idees:
+        texte += (" Idées notées dans le plan (c'est tout ce que tu en sais ; ne leur ajoute rien) : "
+                  + " | ".join(idees))
     return texte

@@ -41,6 +41,20 @@ def chemin_libre(d: Path, nom: str) -> Path:
     return p
 
 
+SUJET = re.compile(
+    r"\b(?:sur|à propos d(?:e |u |es |')|a propos d(?:e |u |es |')|au sujet d(?:e |u |es |')"
+    r"|au niveau d(?:e |u |es |')|concernant|côté|cote)\s*(.+)$", re.I)
+
+
+def extraire_sujet(phrase: str) -> str:
+    """« fais-moi un md sur X », « le md au niveau du gameplay » → X ; "" s'il n'y a pas de sujet."""
+    m = SUJET.search(phrase)
+    if not m:
+        return ""
+    sujet = re.sub(r"\s+(dans|en) (un |le )?(fichier )?(md|markdown)\b.*$", "", m.group(1), flags=re.I)
+    return sujet.strip(" .?!»«\"")
+
+
 def nettoyer(texte: str) -> str:
     """Retire l'emballage que les petits modèles ajoutent (```markdown … ```)."""
     t = texte.strip()
