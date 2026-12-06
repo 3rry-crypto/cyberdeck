@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.44"
+VERSION = "0.44.1"
 
 
 def utiliser_venv() -> None:
@@ -600,7 +600,8 @@ class Cerveau:
         else:
             texte += " Deck : tout va bien."
         if souvenirs_choisis:
-            texte += (" Souvenirs utiles (« tu » = la personne qui te parle, « je/moi » = toi) : "
+            texte += (" Souvenirs utiles (« tu » = la personne qui te parle, « je/moi » = toi ; s'ils "
+                      "contredisent sa fiche, c'est la fiche qui a raison) : "
                       + " ; ".join(f"{date_lisible(e['date'])} : {a_la_deuxieme_personne(e['resume'], utilisateur)}"
                                    for e in souvenirs_choisis))
         else:

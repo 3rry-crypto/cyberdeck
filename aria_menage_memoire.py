@@ -29,7 +29,8 @@ VIDES = [
     r"(donner|donne|communiquer) l etat du deck",
     r"(de me|de se|me|se) presenter",
     r"(indique|dit|rappele|rappelle) (qu il s appelle|son nom|son prenom|comment il s appelle)",
-    r"m a (simplement |seulement )?(dit|ecrit|repondu) \"[^\"]{0,30}\"( et \"[^\"]{0,30}\")?",
+    r"m a (simplement |seulement )?(dit|ecrit|repondu|demande) \"[^\"]{0,30}\"( et \"[^\"]{0,30}\")?",
+    r"(demande de reparler|voulait (discuter|parler)|mentionne qu il voulait (discuter|parler))",
     r"m a (dit|souhaite) (bonjour|bonsoir|au revoir|bonne nuit|merci)",
     r"(test|teste|tester) (le micro|la voix|si je|ma memoire|ta memoire)",
     r"m a demande (si je|ce que je) (me souviens|me rappelle)",
@@ -90,7 +91,12 @@ def suggestions_par_regles(journal: list[dict], utilisateur: str) -> list[dict]:
         if m and id(e) not in deja:
             fait = m.group(1).strip().rstrip(".")
             fait = fait[:1].upper() + fait[1:]
-            if 6 <= len(fait) <= 200 and not aria_fiche.contient_deja(fait):
+            if aria_fiche.contient_deja(fait) or any(_meme_fait(fait, l) for l in aria_fiche.charger()):
+                # déjà sur la fiche (peut-être corrigé) : le souvenir ne sert plus et pourrait la contredire
+                sortie.append({"type": "doublon", "entree": e, "nouveau": None,
+                               "raison": "déjà sur ta fiche (c'est la fiche qui compte)"})
+                deja.add(id(e))
+            elif 6 <= len(fait) <= 200:
                 sortie.append({"type": "fiche", "entree": e, "nouveau": fait,
                                "raison": "un fait stable sur toi : sur ta fiche, je ne l'oublierai jamais"})
     return sortie
@@ -159,6 +165,52 @@ REPRISES = {"derniers", "dernieres", "ceux", "celles", "cela", "egalement", "aus
 NOM = r"[A-ZÉÈ][\w'’-]*(?: [A-ZÉÈ][\w'’-]*)*"
 
 
+def _noms(texte: str) -> set[str]:
+    """Les noms propres d'une phrase (sauf le 1er mot, toujours en majuscule, et les mots d'une lettre)."""
+    noms = set()
+    for m in re.finditer(NOM, texte):
+        nom = m.group(0)
+        if m.start() == 0 or texte[:m.start()].rstrip().endswith((".", ":", "!", "?", "«")):
+            nom = " ".join(nom.split()[1:])       # « Je code… » : « Je » n'est pas un nom
+        if len(nom) > 1:
+            noms.add(nom.strip())
+    return {n for n in noms if n}
+
+
+def _sans_noms(texte: str) -> set[str]:
+    reste = texte
+    for n in _noms(texte):
+        reste = reste.replace(n, " ")
+    return _mots(reste)
+
+
+def _meme_fait(a: str, b: str) -> bool:
+    """Même phrase, aux noms propres près (« …jeu vidéo, Néon Rift, en C++… » / « …Mana-World… »)."""
+    x, y = _sans_noms(a), _sans_noms(b)
+    return bool(x and y) and len(x & y) / len(x | y) >= 0.6
+
+
+def renommages_par_comparaison(journal: list[dict]) -> list[tuple[str, str]]:
+    """Un « retiens que » et une ligne de la fiche qui disent la même chose avec UN nom différent :
+    tu as corrigé le nom sur la fiche → ("Néon Rift", "Mana-World")."""
+    paires = []
+    fiche = aria_fiche.charger()
+    for e in journal:
+        m = re.search(r"m'a demandé de retenir\s*:\s*(.+)$", e.get("resume", ""), re.I)
+        if not m:
+            continue
+        fait = m.group(1)[:1].upper() + m.group(1)[1:]
+        for ligne in fiche:
+            if not _meme_fait(fait, ligne):
+                continue
+            avant, apres = _noms(fait) - _noms(ligne), _noms(ligne) - _noms(fait)
+            if len(avant) == 1 and len(apres) == 1:
+                paire = (avant.pop(), apres.pop())
+                if paire not in paires:
+                    paires.append(paire)
+    return paires
+
+
 def renommages_de_la_fiche() -> list[tuple[str, str]]:
     """« Mon jeu s'appelle Mana World (Néon Rift était un ancien nom) » → [("Néon Rift", "Mana World")]."""
     paires = []
@@ -188,7 +240,7 @@ def analyser(cerveau, journal: list[dict], utilisateur: str, avec_modele: bool =
     """Toutes les propositions (rien n'est modifié ici)."""
     regles = suggestions_par_regles(journal, utilisateur)
     exclus = {id(s["entree"]) for s in regles if s["type"] in ("vide", "doublon")}
-    for ancien, nouveau in renommages_de_la_fiche():
+    for ancien, nouveau in renommages_de_la_fiche() + renommages_par_comparaison(journal):
         for s in remplacements(journal, ancien, nouveau):
             if id(s["entree"]) not in exclus:
                 regles.append(s)
