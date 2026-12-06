@@ -130,6 +130,10 @@ regarde sur l'iPhone à chaque étape).
 ---
 
 ## 4. Mails : à surveiller
-- La 1re boîte Gmail (pas coreljulien95) a refusé un déplacement vers la corbeille. La v0.27.1 affiche
-  maintenant le texte du refus : le noter s'il revient. Piste : Gmail › Paramètres › Libellés ›
-  « Afficher dans IMAP » coché pour la Corbeille.
+- La 1re boîte Gmail (pas coreljulien95) a refusé un déplacement vers la corbeille.
+  **v0.39** : si le déplacement (MOVE) est refusé, ARIA essaie l'autre méthode (copie dans la corbeille
+  puis retrait de ces mails seulement) ; une limite du serveur fait attendre 30 s avant de réessayer ;
+  chaque refus est noté dans `~/.config/cyberdeck/mail_refus.log`. `python3 diagnostic_mail.py`
+  (lecture seule) montre pour chaque boîte la corbeille trouvée, si elle s'ouvre, et les derniers refus.
+  **À faire par toi** : lancer le diagnostic, puis retenter un rangement sur cette boîte. Si ça refuse
+  encore : Gmail › Paramètres › Libellés › « Afficher dans IMAP » coché pour la Corbeille.

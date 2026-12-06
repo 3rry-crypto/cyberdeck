@@ -594,6 +594,33 @@ def tri_par_expediteur(comptes: list[dict] | None = None) -> tuple[int, list[dic
 ACTIONS = ("lu", "corbeille")
 NOMS_CORBEILLE = ("trash", "corbeille", "deleted messages", "deleted items", "bin", "elements supprimes")
 PAQUET = 300
+FICHIER_REFUS = DOSSIER_MEMOIRE / "mail_refus.log"      # les refus des serveurs, pour comprendre après coup
+MOTS_LIMITE = ("throttled", "overquota", "limit", "too many", "try again", "unavailable")
+
+
+def _texte_reponse(donnees) -> str:
+    return " ".join(d.decode("utf-8", "replace") if isinstance(d, bytes) else str(d)
+                    for d in (donnees or []) if d) or "sans explication"
+
+
+def _noter_refus(compte: str, commande: str, dossier: str, donnees) -> None:
+    """Une ligne par refus (date, boîte, commande, dossier, réponse du serveur). Jamais de mot de passe."""
+    try:
+        FICHIER_REFUS.parent.mkdir(parents=True, exist_ok=True)
+        if FICHIER_REFUS.exists() and FICHIER_REFUS.stat().st_size > 200_000:
+            FICHIER_REFUS.write_text("", encoding="utf-8")
+        with FICHIER_REFUS.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {compte}  {commande} {dossier}  →  "
+                    f"{_texte_reponse(donnees)}\n")
+    except OSError:
+        pass
+
+
+def lire_refus(n: int = 10) -> list[str]:
+    try:
+        return FICHIER_REFUS.read_text(encoding="utf-8").splitlines()[-n:]
+    except OSError:
+        return []
 
 
 def _adresses_par_uid(imap: imaplib.IMAP4, uids: list[bytes]) -> dict[bytes, str]:
@@ -720,29 +747,45 @@ def appliquer(action: str, plan: dict[str, dict[str, str]],
                 capacites = b" ".join(capa or []).upper()
                 if b"MOVE" not in capacites and b"UIDPLUS" not in capacites:
                     raise ErreurMail("ce serveur ne sait pas déplacer des mails sans risque")
-            def un_lot(lot):
-                if action == "lu":
-                    return imap.uid("store", lot, "+FLAGS.SILENT", r"(\Seen)")
-                if b"MOVE" in capacites:
-                    return imap.uid("move", lot, corbeille)
+            def copier_retirer(lot):
                 # copie dans la corbeille, puis retrait de CES mails seulement (UID EXPUNGE)
                 statut, donnees = imap.uid("copy", lot, corbeille)
                 if statut == "OK":
                     imap.uid("store", lot, "+FLAGS.SILENT", r"(\Deleted)")
                     statut, donnees = imap.uid("expunge", lot)
+                else:
+                    _noter_refus(nom, "COPY", corbeille, donnees)
                 return statut, donnees
+
+            def un_lot(lot):
+                if action == "lu":
+                    statut, donnees = imap.uid("store", lot, "+FLAGS.SILENT", r"(\Seen)")
+                    if statut != "OK":
+                        _noter_refus(nom, "STORE \\Seen", "INBOX", donnees)
+                    return statut, donnees
+                if b"MOVE" in capacites:
+                    statut, donnees = imap.uid("move", lot, corbeille)
+                    if statut == "OK":
+                        return statut, donnees
+                    _noter_refus(nom, "MOVE", corbeille, donnees)
+                    if b"UIDPLUS" not in capacites:
+                        return statut, donnees
+                    # MOVE refusé (vu sur une boîte Gmail) : l'autre méthode, aussi sûre
+                return copier_retirer(lot)
 
             for i in range(0, len(uids), PAQUET):
                 lot = b",".join(uids[i:i + PAQUET])
                 statut, donnees = un_lot(lot)
-                if statut != "OK":            # un serveur trop sollicité refuse parfois : un 2e essai
-                    time.sleep(3)
+                if statut != "OK":            # un serveur trop sollicité refuse parfois : on réessaie
+                    limite = any(m in _texte_reponse(donnees).lower() for m in MOTS_LIMITE)
+                    time.sleep(30 if limite else 3)
                     statut, donnees = un_lot(lot)
                 if statut != "OK":
-                    texte = " ".join(d.decode("utf-8", "replace") if isinstance(d, bytes) else str(d)
-                                     for d in (donnees or []) if d) or "sans explication"
+                    texte = _texte_reponse(donnees)
                     cible = f" vers « {corbeille.strip(chr(34))} »" if action == "corbeille" else ""
-                    raise ErreurMail(f"le serveur a refusé{cible} : {texte}")
+                    conseil = (" (limite du serveur : réessaie dans une heure, ce qui est fait reste fait)"
+                               if any(m in texte.lower() for m in MOTS_LIMITE) else "")
+                    raise ErreurMail(f"le serveur a refusé{cible} : {texte}{conseil}")
                 n += len(uids[i:i + PAQUET])
             faits[nom] = n
         except (OSError, imaplib.IMAP4.error, ErreurMail) as e:

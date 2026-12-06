@@ -447,6 +447,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.39** : mise à la corbeille plus robuste. Si un serveur refuse le déplacement (vu sur une boîte
+  Gmail), ARIA passe par une copie dans la corbeille puis retire ces mails seulement ; si le serveur
+  dit qu'il est trop sollicité, elle attend 30 s et réessaie. Les refus sont notés dans
+  `~/.config/cyberdeck/mail_refus.log`. Nouveau : `python3 diagnostic_mail.py` (lecture seule, aucun
+  mot de passe affiché) pour voir, boîte par boîte, la connexion, la corbeille et les derniers refus.
+
 - **v0.38** : fenêtre Agenda (F10, `aria_qt_agenda.py`) : vue semaine / mois avec les couleurs des
   calendriers iCloud, « + Nouveau RDV » (titre, date, début et fin ou journée entière, lieu, calendrier,
   alarme, notes), double-clic pour modifier (horaire, titre, lieu, notes), Suppr pour supprimer ; chaque
