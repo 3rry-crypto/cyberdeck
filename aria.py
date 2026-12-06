@@ -332,7 +332,8 @@ class Aria:
             (["mes mails", "mes e mails", "mes emails", "mes courriels", "j ai des mails", "j ai du courrier",
               "j ai recu des mails", "j ai un mail", "j ai recu un mail", "nouveaux mails", "nouveau mail",
               "boite mail", "boite de reception", "mails non lus", "mon courrier",
-              "lis mes mails", "verifie mes mails", "releve mes mails", "releve le courrier"], self.cmd_mails),
+              "lis mes mails", "verifie mes mails", "releve mes mails", "releve le courrier",
+              "les mails de", "les mails d", "les mails du", "mails de", "mails du", "mails d"], self.cmd_mails),
             (["ma ville est", "ma ville c est", "j habite a", "j habite au", "j habite en",
               "j habite dans", "j habite sur", "change de ville", "changer de ville", "ma ville",
               "quelle est ma ville", "ou j habite"], self.cmd_ville),
@@ -939,6 +940,32 @@ class Aria:
 
     PAGE_MAILS = 10
 
+    # « que ceux de marmiton », « mes mails de la part de Google », « les mails qui parlent de colis »…
+    MARQUEURS_FILTRE_MAIL = ("ceux de", "ceux d", "ceux du", "celui de", "celles de", "celle de", "que de",
+                             "viennent de", "venant de", "provenant de", "de la part de", "de la part d",
+                             "envoyes par", "envoye par", "mails de", "mails d", "mails du", "messages de",
+                             "courriels de", "a propos de", "a propos d", "parlent de", "parlant de",
+                             "parle de", "au sujet de", "sur le sujet", "expediteur", "qui contiennent",
+                             "avec le mot", "avec les mots")
+    MOTS_SANS_FILTRE = {"semaine", "la semaine", "cette semaine", "aujourd hui", "hier", "ce matin", "ce soir",
+                        "journee", "la journee", "mois", "ce mois", "moi",
+                        "toi", "mes boites", "toutes mes boites", "partout", "non lus", "nouveaux"}
+
+    def filtre_mails(self, phrase: str, boites: list[str]) -> str | None:
+        """Le mot cherché dans « trie mes mails pour n'avoir que ceux de marmiton » -> « marmiton »."""
+        meilleur = None
+        for marqueur in self.MARQUEURS_FILTRE_MAIL:
+            for m in re.finditer(rf"\b{marqueur}\b\s*(.+)$", phrase):
+                if meilleur is None or m.start(1) > meilleur.start(1):
+                    meilleur = m
+        if not meilleur:
+            return None
+        cible = re.sub(r"\b(stp|svp|s il te plait|uniquement|seulement|merci|aria|non lus?)\b", "", meilleur.group(1))
+        cible = re.sub(r"^(la |le |les |l |des |du |de |d )+", "", cible.strip()).strip()
+        if not cible or cible in self.MOTS_SANS_FILTRE or cible in (normaliser(b) for b in boites):
+            return None
+        return cible
+
     def cmd_mails(self, phrase: str) -> None:
         releve = self.relever_mails()
         if releve is None:
@@ -952,6 +979,27 @@ class Aria:
             totaux = {k: v for k, v in totaux.items() if k in filtre}
             semaine = {k: v for k, v in semaine.items() if k in filtre}
             self.derniers_mails = mails
+        # « que ceux de marmiton » : expéditeur ou sujet, parmi les non-lus relevés
+        cible = self.filtre_mails(phrase, list(totaux))
+        if cible:
+            mots = cible.split()
+            def correspond(m: dict) -> bool:
+                texte = normaliser(f"{m['de']} {m['sujet']}")
+                return cible in texte or all(mot in texte for mot in mots)
+            trouves = [m for m in mails if correspond(m)]
+            if not trouves:
+                self.voix.parler(f"Aucun mail non lu de « {cible} » parmi les {len(mails)} derniers non lus "
+                                 "que j'ai relevés.", brut=True)
+                return
+            self.derniers_mails = trouves
+            self.mail_courant = 0
+            self.afficher_page_mails(0)
+            n = len(trouves)
+            texte = (f"{n} mail{'s' if n > 1 else ''} non lu{'s' if n > 1 else ''} pour « {cible} ». "
+                     f"Le plus récent : « {trouves[0]['sujet']} », de {trouves[0]['de']}.")
+            texte += " Dis « lis-le » ou « résume-le »." if n == 1 else " Dis « lis le 1 » ou « résume le 2 »."
+            self.voix.parler(texte, brut=True)
+            return
         total = sum(totaux.values())
         recents = sum(semaine.values())
         if not total:
