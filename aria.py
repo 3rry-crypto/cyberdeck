@@ -58,6 +58,7 @@ import aria_web
 import aria_veille_web
 import aria_curiosite
 import aria_fiche
+import aria_briefing
 import aria_menage_memoire
 import aria_sauvegarde
 import aria_mail
@@ -702,6 +703,11 @@ class Aria:
         #    Une longue phrase qui contient « lancer » par hasard part au modèle.
         sans_nom = phrase
         if not corrige:
+            # ARIA restée ouverte la nuit : le point du jour arrive à ton premier message du matin
+            reglages_brief = self.config.get("briefing", {})
+            if (reglages_brief.get("auto", True) and datetime.now().hour >= reglages_brief.get("heure_matin", 5)
+                    and self.memoire.get("briefing_du") != datetime.now().date().isoformat()):
+                self.briefing()
             self.derniere_activite = time.time()
             aria_web.POURQUOI = original or phrase       # noté dans le journal du web si une page est lue
             self.phrase_brute = original or phrase       # avec ses points (« facebook.com »)
@@ -3316,60 +3322,124 @@ class Aria:
         Météo, agenda, rappels du jour, batteries des appareils, mails (sur demande), un titre d'actualité."""
         reglages = self.config.get("briefing", {})
         aujourd_hui = datetime.now().date().isoformat()
-        deja = self.memoire.get("briefing_du") == aujourd_hui
-        if force:
-            self.voix.parler(f"☀ Le point du {datetime.now().strftime('%d/%m')}, {{utilisateur}}.", style="cyan")
-        self.meteo_du_jour(force)
-        self.agenda_du_jour(force)
-        if deja and not force:
+        if self.memoire.get("briefing_du") == aujourd_hui and not force:
             return
-        # Rappels d'aujourd'hui
-        try:
-            ce_soir = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=0, second=0).timestamp()
-            du_jour = [r for r in aria_rappels.lire_rappels() if r["quand"] < ce_soir and not r.get("minuteur")]
-        except Exception:
-            du_jour = []
-        if du_jour:
-            self.voix.parler("⏰ Rappels aujourd'hui : " + " ; ".join(
-                f"{aria_rappels.heure_lisible(datetime.fromtimestamp(r['quand']))}, {r['message'] or 'rappel'}"
-                for r in du_jour[:4]) + ".", style="yellow", brut=True)
-        # Batteries des appareils Bluetooth (casque, manette…)
-        try:
-            appareils = [a for a in aria_etat.bluetooth().get("appareils", []) if a.get("batterie") is not None]
-        except Exception:
-            appareils = []
-        faibles = [a for a in appareils if a["batterie"] <= reglages.get("batterie_faible", 30)]
-        if faibles:
-            self.voix.parler("🔋 " + " ; ".join(f"{a['nom']} à {a['batterie']} %" for a in faibles)
-                             + " : pense à recharger.", style="yellow", brut=True)
-        elif force and appareils:
-            self.voix.parler("🔋 " + " ; ".join(f"{a['nom']} à {a['batterie']} %" for a in appareils) + ".",
-                             style="dim", brut=True)
-        # Mails : au démarrage la veille les annonce déjà ; sur demande, on relève
-        if force and aria_mail.charger_comptes():
-            with console.status("[cyan]✉ Je relève le courrier…[/]", spinner="dots"):
-                mails, totaux, _erreurs, semaine = aria_mail.tous_les_non_lus()
-            importants = [m for m in mails if self.veille_mail.suivi_correspondant(m)]
-            suspects = [m for m in mails if aria_mail.est_suspect(m)]
-            morceaux = [f"{sum(semaine.values())} mails non lus cette semaine"]
-            if importants:
-                morceaux.append(f"dont {len(importants)} que tu surveilles, le dernier de {importants[0]['de']} : "
-                                f"« {importants[0]['sujet']} »")
-            if suspects:
-                morceaux.append(f"{len(suspects)} qui ressemble{'nt' if len(suspects) > 1 else ''} à une arnaque")
-            self.voix.parler("✉ " + ", ".join(morceaux) + ".", brut=True)
-        # Un titre d'actualité par source (deux sources)
+        self.memoire["briefing_du"] = aujourd_hui        # tout de suite : jamais deux fois le même jour
+        self.memoire["meteo_du"] = self.memoire["agenda_du"] = aujourd_hui
+        with console.status("[cyan]☀ Je prépare le point du jour…[/]", spinner="dots"):
+            rubriques = aria_briefing.collecter(self.sources_briefing(reglages, force),
+                                                reglages.get("delai_secondes", 25))
+        lignes = aria_briefing.lignes_ecran(rubriques)
+        t = Table(title=f"☀ Le point du {aria_briefing.date_du_jour()}", border_style="cyan", show_header=False,
+                  show_lines=True, title_style="bold cyan")
+        t.add_column(no_wrap=True)
+        t.add_column(style="bold cyan", no_wrap=True)
+        t.add_column()
+        for icone, titre, detail in lignes:
+            t.add_row(icone, titre, detail)
+        if lignes:
+            console.print(t)
+        parle = aria_briefing.texte_parle(rubriques, salutation(), self.memoire.get("utilisateur") or "")
+        if reglages.get("voix", True):
+            self.voix.parler(parle, style="cyan", brut=True)
+        else:
+            self.voix.parler("☀ Voilà le point du jour.", style="cyan")
+        sauver_memoire(self.memoire)
+
+    def sources_briefing(self, reglages: dict, force: bool) -> dict:
+        """Les rubriques du point du jour : chacune est une fonction lancée dans son propre fil."""
+        sources = {}
+        maintenant = datetime.now()
+        minuit = (maintenant + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+        ville = self.ville_maison()
+        if ville and self.config.get("meteo", {}).get("active", True):
+            def meteo():
+                d = aria_meteo.previsions(ville["lat"], ville["lon"], delai=6)
+                maint, jour = aria_meteo.maintenant(d), aria_meteo.journee(d, 0 if maintenant.hour < 18 else 1)
+                conseils = aria_meteo.conseils(d, 0 if maintenant.hour < 18 else 1)
+                dit = " ".join(x for x in (maint, jour.replace("Aujourd'hui : ", "Dans la journée : "),
+                                           conseils[0] if conseils else "") if x)
+                return aria_briefing.rubrique("🌤", "Météo", aria_meteo.bulletin(d, ville["nom"]), dit)
+            sources["meteo"] = meteo
+
+        if aria_agenda.identifiants():
+            def agenda():
+                evts = aria_agenda.evenements(maintenant.astimezone(), minuit.astimezone())
+                if not evts:
+                    return aria_briefing.rubrique("📅", "Agenda", "Rien de prévu aujourd'hui.",
+                                                  "Rien dans ton agenda aujourd'hui.")
+                detail = "\n".join(aria_agenda.decrire(e) for e in evts)
+                dit = (f"{len(evts)} rendez-vous aujourd'hui : " if len(evts) > 1 else "Dans ton agenda : ") \
+                    + ", ".join(aria_agenda.decrire(e).replace(" : ", ", ", 1) for e in evts[:3]) \
+                    + ("…" if len(evts) > 3 else ".")
+                return aria_briefing.rubrique("📅", "Agenda", detail, dit)
+            sources["agenda"] = agenda
+
+        def rappels():
+            du_jour = [r for r in aria_rappels.lire_rappels()
+                       if r["quand"] < minuit.timestamp() and not r.get("minuteur")]
+            if not du_jour:
+                return None
+            liste = [f"{aria_rappels.heure_lisible(datetime.fromtimestamp(r['quand']))}, {r['message'] or 'rappel'}"
+                     for r in du_jour]
+            return aria_briefing.rubrique("⏰", "Rappels", "\n".join(liste),
+                                          "Rappel : " + " ; ".join(liste[:2]) + ".")
+        sources["rappels"] = rappels
+
+        if reglages.get("mails", True) and aria_mail.charger_comptes():
+            def mails():
+                liste, _totaux, _erreurs, semaine = aria_mail.tous_les_non_lus()
+                importants = [m for m in liste if self.veille_mail.suivi_correspondant(m)]
+                suspects = [m for m in liste if aria_mail.est_suspect(m)]
+                detail = [f"{sum(semaine.values())} non lus cette semaine"]
+                detail += [f"• {m['de']} : {m['sujet']}" for m in importants[:5]]
+                if suspects:
+                    detail.append(f"⚠ {len(suspects)} qui ressemble(nt) à une arnaque")
+                if importants:
+                    dit = (f"Côté mails, {len(importants)} que tu surveilles, le dernier de {importants[0]['de']}."
+                           if len(importants) > 1 else f"Côté mails, un message de {importants[0]['de']} : "
+                           f"« {aria_briefing.premiere_phrase(importants[0]['sujet'], 80).rstrip('.')} ».")
+                else:
+                    dit = "Pas de mail important."
+                if suspects:
+                    dit += f" Attention, {len(suspects)} ressemble{'nt' if len(suspects) > 1 else ''} à une arnaque."
+                return aria_briefing.rubrique("✉", "Mails", "\n".join(detail), dit)
+            sources["mails"] = mails
+
+        if reglages.get("curiosite", True):
+            def curiosite():
+                d = aria_curiosite.Curiosite.a_partager()       # la marque partagée : une seule fois
+                if not d:
+                    return None
+                phrase = aria_briefing.premiere_phrase(d["decouverte"])
+                return aria_briefing.rubrique("🔭", "Curiosité", f"{d['question']}\n{d['decouverte']}",
+                                              "Au fait, " + phrase[:1].lower() + phrase[1:])
+            sources["curiosite"] = curiosite
+
+        def appareils():
+            liste = [a for a in aria_etat.bluetooth().get("appareils", []) if a.get("batterie") is not None]
+            faibles = [a for a in liste if a["batterie"] <= reglages.get("batterie_faible", 30)]
+            if not faibles and not (force and liste):
+                return None
+            detail = " ; ".join(f"{a['nom']} à {a['batterie']} %" for a in (faibles or liste))
+            return aria_briefing.rubrique("🔋", "Appareils", detail,
+                                          f"Pense à recharger : {detail}." if faibles else "")
+        sources["appareils"] = appareils
+
         if reglages.get("actualites", True) and self.web_actif:
-            flux = dict(list(self.flux_actus().items())[:reglages.get("sources_actualites", 2)])
-            aria_web.POURQUOI = "briefing (actualités)"
-            try:
-                sources, _ = aria_web.actualites(flux, n=1)
-            except Exception:
-                sources = {}
-            titres = [f"{nom} : {t[0]['titre'].rstrip(' .')}" for nom, t in sources.items() if t]
-            if titres:
-                self.voix.parler("📰 " + ". ".join(titres) + ".", style="dim", brut=True)
-        self.memoire["briefing_du"] = aujourd_hui
+            def actualites():
+                aria_web.pourquoi_du_fil("briefing (actualités)")
+                flux = dict(list(self.flux_actus().items())[:reglages.get("sources_actualites", 2)])
+                trouves, _ = aria_web.actualites(flux, n=1)
+                titres = [f"{nom} : {t[0]['titre'].rstrip(' .')}" for nom, t in trouves.items() if t]
+                if not titres:
+                    return None
+                return aria_briefing.rubrique("📰", "Actualités", "\n".join(titres),
+                                              "À la une : " + aria_briefing.premiere_phrase(
+                                                  titres[0].split(" : ", 1)[-1], 110).rstrip(".…") + ".")
+            sources["actualites"] = actualites
+        return sources
 
     def cmd_briefing(self, _phrase: str) -> None:
         self.briefing(force=True)

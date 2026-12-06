@@ -447,6 +447,12 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
+  message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,
+  rappels, mails importants, une découverte de sa curiosité, appareils à recharger, un titre d'actualité.
+  Les sources sont interrogées en même temps ; tableau à l'écran, résumé d'environ 30 s à la voix.
+  Réglages dans config.json › `briefing`. Les idées pour la suite sont notées dans PLAN.md (section 7).
+
 - **v0.44** : sa mémoire mieux tenue.
   - **🪪 Ma fiche** (`aria_fiche.py`, PARAMÈTRES › Ma fiche, « ma fiche », « ajoute à ma fiche : … ») :
     quelques faits sûrs sur toi, écrits par toi, toujours donnés au modèle (dans le prompt fixe, donc

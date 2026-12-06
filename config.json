@@ -196,6 +196,12 @@
     "calendrier": ""
   },
   "briefing": {
+    "auto": true,
+    "heure_matin": 5,
+    "voix": true,
+    "mails": true,
+    "curiosite": true,
+    "delai_secondes": 25,
     "actualites": true,
     "sources_actualites": 2,
     "batterie_faible": 30

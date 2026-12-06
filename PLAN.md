@@ -137,3 +137,44 @@ regarde sur l'iPhone à chaque étape).
   (lecture seule) montre pour chaque boîte la corbeille trouvée, si elle s'ouvre, et les derniers refus.
   **À faire par toi** : lancer le diagnostic, puis retenter un rangement sur cette boîte. Si ça refuse
   encore : Gmail › Paramètres › Libellés › « Afficher dans IMAP » coché pour la Corbeille.
+
+---
+
+## 5. Une mémoire mieux tenue — ✅ FAIT (v0.44 à v0.44.2)
+- 🪪 **Ma fiche** : faits sûrs sur toi, écrits par toi, toujours lus ; ils passent avant les souvenirs.
+- 🧹 **Ménage de la mémoire** : souvenirs vides, doublons, « retiens que » déjà sur la fiche, anciens noms
+  (Néon Rift → Mana-World), corrections proposées par le modèle (à vérifier). Rien sans ton accord ;
+  relecture toute seule une fois par semaine.
+- Les noms corrigés sur la fiche sont appliqués aux souvenirs donnés au modèle, même avant le ménage.
+
+## 6. Le point du matin — ✅ FAIT (v0.45)
+- Au premier démarrage du jour, ou à ton premier message du matin si ARIA est restée ouverte la nuit
+  (à partir de 5 h), ou quand tu dis « briefing » / « fais le point ».
+- Météo, agenda iCloud du jour, rappels, mails importants (expéditeurs suivis, arnaques), une découverte
+  de sa curiosité, appareils Bluetooth à recharger, un titre d'actualité.
+- Toutes les sources en même temps (prêt en quelques secondes) ; le détail en tableau à l'écran, un
+  résumé d'une trentaine de secondes à la voix. Réglages : `briefing` dans config.json (`auto`,
+  `heure_matin`, `voix`, `mails`, `curiosite`, `actualites`…).
+
+---
+
+## 7. Idées pour la suite (à choisir ensemble)
+
+Proposées le 06/12/2026, par ordre d'intérêt :
+
+1. **Tests automatiques dans le dépôt** — regrouper les scripts de test (mails, agenda, coquilles,
+   curiosité, ménage, briefing…) dans un dossier `tests/`, lançables d'une commande, avec de faux
+   serveurs. Invisible pour toi, mais moins de régressions à chaque nouvelle version.
+2. **Mot d'éveil** — dire « ARIA… » sans appuyer sur F5. Petit détecteur qui écoute en permanence
+   (openWakeWord, léger sur le processeur). À régler avec la télé allumée (sensibilité, faux réveils).
+3. **ARIA ↔ Mana World** — elle voit quand tu lances le jeu, peut dire où en est ta branche git
+   (commits, fichiers modifiés), te rappeler tes dernières notes de développement, lancer une
+   compilation sur demande (avec confirmation).
+4. **Écho avec le vrai modèle dans le jeu** — le module est intégré mais jamais essayé avec gemma3 en
+   vrai, ni sur Windows chez tes amis (client HTTP, Ollama distant ou mode secours).
+5. **Alertes sur ton téléphone** — les alertes importantes (batterie, mail de sécurité, rappel, prix
+   surveillé) envoyées sur ton iPhone via ntfy (application gratuite, sans compte).
+6. **Fenêtre « Veilles »** — dans PARAMÈTRES : pages surveillées (prix, changements), expéditeurs de mails
+   suivis et rappels, réunis dans une seule fenêtre pour les voir, les modifier ou les supprimer.
+
+Déjà notés plus haut et toujours à faire par toi : le diagnostic Gmail (section 4).
