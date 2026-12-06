@@ -447,6 +447,18 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.46** : ARIA ↔ Mana World (`aria_jeu.py`, fenêtre 🎮 dans PROGRAMMES : `aria_qt_jeu.py`).
+  - « où en est mon jeu ? » : branche, derniers commits, fichiers modifiés ou non suivis, autres copies
+    (worktrees) — en lecture seule : ARIA ne fait jamais de commit, de checkout ni de push.
+  - Notes de développement : « note pour mon jeu : … », « mes notes du jeu », « retire la note 2 du jeu »
+    (`~/.config/cyberdeck/notes_jeu.json`, avec la branche du moment).
+  - Elle voit quand le jeu tourne : au lancement, elle rappelle ta dernière note ; à la fin d'une session,
+    elle propose d'en noter une.
+  - « compile mon jeu » (cmake --build, après ton « oui », en arrière-plan, erreurs affichées) et
+    « lance mon jeu » (`./build/mana` depuis le dossier du jeu).
+  - Quand tu lui parles du jeu, le modèle reçoit son état réel (commits, notes) : elle sait où tu en étais.
+  - Réglages : config.json › `jeu` (dossier vide = « Moteur de jeu/mana-world » sur Donnees ou la clé).
+
 - **v0.45** : le point du matin (`aria_briefing.py`). Au premier démarrage du jour, ou à ton premier
   message du matin si ARIA est restée ouverte la nuit, ou sur « briefing » : météo, agenda du jour,
   rappels, mails importants, une découverte de sa curiosité, appareils à recharger, un titre d'actualité.

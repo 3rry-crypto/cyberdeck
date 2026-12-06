@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.45"
+VERSION = "0.46"
 
 
 def utiliser_venv() -> None:
@@ -579,7 +579,7 @@ class Cerveau:
 
     @staticmethod
     def contexte(capteurs: dict, souvenirs_choisis: list[dict] | None = None, question: str = "",
-                 decouverte: dict | None = None, utilisateur: str = "") -> str:
+                 decouverte: dict | None = None, utilisateur: str = "", projet: str = "") -> str:
         """Ce qui change à chaque message, placé au début du message (voir prompt_systeme).
         Les chiffres du deck seulement si la question en parle ou s'il y a un vrai problème :
         sinon le petit modèle les commente à tort et à travers."""
@@ -610,6 +610,8 @@ class Cerveau:
             texte += (" Tu as fait une découverte récente en te renseignant toute seule sur internet "
                       f"(« {decouverte['question']} ») : {decouverte['decouverte']} Tu peux la partager "
                       "brièvement si ça s'y prête, sans rien ajouter qui n'y soit pas.")
+        if projet:
+            texte += f" {projet} (c'est l'état réel : sers-t'en si on parle du jeu, n'invente rien d'autre)"
         return texte + "]"
 
     def longueur_reponse(self) -> int:

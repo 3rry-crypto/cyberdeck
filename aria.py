@@ -59,6 +59,7 @@ import aria_veille_web
 import aria_curiosite
 import aria_fiche
 import aria_briefing
+import aria_jeu
 import aria_menage_memoire
 import aria_sauvegarde
 import aria_mail
@@ -281,6 +282,8 @@ class Aria:
         self.curiosite = aria_curiosite.Curiosite(self.cerveau, self.config.get("curiosite", {}))
         # ménage de la mémoire : propositions préparées en arrière-plan (voir aria_menage_memoire.py)
         self.menage = {"en_cours": False, "etape": "", "suggestions": None, "a_annoncer": False}
+        self.surveillant_jeu = aria_jeu.Surveillant(self.config)   # ton jeu lancé / arrêté
+        self.compilation = {"en_cours": False, "etape": "", "resultat": None}
         self.cerveau_pret = False
         aria_web.JOURNAL_ACTIF = self.config.get("web", {}).get("journal", True)   # web.jsonl
         self.journal = charger_journal()
@@ -722,6 +725,11 @@ class Aria:
         if re.match(r"(remplace|corrige)\b.+\bpar\b.+\b(dans|de) (tous )?(tes souvenirs|ta memoire|ton journal)$", sans_nom):
             self.cmd_menage_memoire(sans_nom)
             return
+        # « lance mon jeu », « compile mon jeu », « où en est mon jeu ? », « note pour mon jeu : … »
+        # (avant les actions du deck : « lance » y voudrait dire une application)
+        if self.est_commande_jeu(sans_nom):
+            self.cmd_jeu(sans_nom)
+            return
         # 0. Un rappel ou un minuteur (« rappelle-moi dans 10 minutes de… »)
         if self.rappel(sans_nom, original or phrase):
             return
@@ -798,7 +806,8 @@ class Aria:
                 flux = self.cerveau.demander_flux(original, self.systeme_fixe(),
                                                   self.cerveau.contexte(lire_capteurs(), choisis, original,
                                                                         self.decouverte_a_partager(),
-                                                                        self.memoire.get("utilisateur") or ""))
+                                                                        self.memoire.get("utilisateur") or "",
+                                                                        self.contexte_jeu(original)))
                 premier = next(flux, None)
             if premier is None:
                 raise CerveauIndisponible("réponse vide")
@@ -851,6 +860,23 @@ class Aria:
             dernier = self.memoire.get("dernier_menage", "")
             if not dernier or (datetime.now() - datetime.fromisoformat(dernier)).days >= 7:
                 self.lancer_menage()
+        # ton jeu : lancé → la dernière note ; arrêté → proposer une note pour la prochaine fois
+        try:
+            evt = self.surveillant_jeu.evenement()
+        except Exception:
+            evt = None
+        if evt:
+            nom = self.surveillant_jeu.r["nom"]
+            if evt[0] == "debut":
+                n = aria_jeu.notes()
+                self.voix.parler(f"🎮 {nom} est lancé. Bon test !"
+                                 + (f" Ta dernière note : « {n[-1]['texte']} »." if n else ""), style="dim", brut=True)
+            elif evt[1] >= 120:
+                self.voix.parler(f"🎮 Fin de la session de {nom} ({int(evt[1] // 60)} min). Une chose à retenir pour "
+                                 "la prochaine fois ? Dis « note pour mon jeu : … ».", style="dim", brut=True)
+        if self.compilation.get("a_annoncer"):
+            self.compilation["a_annoncer"] = False
+            self.annoncer_compilation()
         if self.menage["a_annoncer"]:
             self.menage["a_annoncer"] = False
             n = len(self.menage["suggestions"] or [])
@@ -939,7 +965,9 @@ class Aria:
         t.add_row("compare <A> et <B>", "Deux recherches, les pages lues, un tableau et un verdict (~ 2 min)")
         t.add_row("tes découvertes", "Ce qu'elle a appris toute seule sur le web quand tu ne lui parlais pas "
                   "(« intéresse-toi à … », « va explorer », « curiosité off »)")
-        t.add_row("ma fiche", "Ce qu'elle sait de sûr sur toi, toujours lu (« ajoute à ma fiche : … », "
+        t.add_row("où en est mon jeu ?", "Branche, derniers commits, fichiers modifiés de Mana World (lecture seule) ; "
+                  "« note pour mon jeu : … », « mes notes du jeu », « compile mon jeu », « lance mon jeu »")
+        t.add_row("ma fiche","Ce qu'elle sait de sûr sur toi, toujours lu (« ajoute à ma fiche : … », "
                   "« retire le 2 de ma fiche »)")
         t.add_row("fais le ménage de ta mémoire", "Elle propose d'oublier les souvenirs vides et les doublons, de "
                   "corriger les anciens noms… (« remplace X par Y dans tes souvenirs »)")
@@ -2665,6 +2693,144 @@ class Aria:
         self.voix.parler(dernier["decouverte"], brut=True)
 
     # ---------------- sa mémoire : ménage et fiche ----------------
+
+    # ---------------- ton jeu (Mana World) ----------------
+
+    MOTS_JEU = r"(mon jeu|le jeu|jeu|mana[ -]?world)"     # « jeu » seul : « notes du jeu »
+
+    def est_commande_jeu(self, phrase: str) -> bool:
+        j = self.MOTS_JEU
+        return bool(re.match(rf"(lance|lancer|ouvre|demarre|compile|compiler|recompile|build) (moi )?{j}\b", phrase)
+                    or re.match(rf"(ou en est|etat de|statut de|ou j en suis (dans|avec|sur)) {j}\b", phrase)
+                    or re.match(rf"(une )?note (pour|sur|dans) {j}\b", phrase)
+                    or re.match(rf"(mes |les |tes )?notes (du|de|pour|sur) {j}\b", phrase)
+                    or re.match(rf"(retire|supprime|efface|oublie) la note \d+ (du|de|pour) {j}\b", phrase)
+                    or re.match(rf"{j} (ou en est il|ca en est ou)\b", phrase)
+                    or phrase in ("mon jeu", "mana world", "ou j en etais", "ou j en etais dans mon jeu"))
+
+    def cmd_jeu(self, phrase: str) -> None:
+        """Ton jeu : état du dépôt (lecture seule), notes de développement, compiler, lancer."""
+        r = aria_jeu.reglages(self.config)
+        nom = r["nom"]
+        original = self.phrase_brute or phrase
+        # une note
+        m = re.search(r"note\s+(?:pour|sur|dans)\s+(?:mon jeu|le jeu|mana[ -]?world)\s*:?\s*(.+)", original, re.I)
+        if m and not re.match(r"(mes |les |tes )?notes", phrase):
+            texte = m.group(1).strip().rstrip(".")
+            try:
+                branche = aria_jeu.etat(r)["branche"]
+            except aria_jeu.ErreurJeu:
+                branche = ""
+            aria_jeu.ajouter_note(texte[:1].upper() + texte[1:], branche)
+            self.voix.parler(f"Noté pour {nom} : « {texte} ». Je te le rappellerai.", brut=True)
+            return
+        if re.match(r"(retire|supprime|efface|oublie) la note", phrase):
+            n = self.numero_dans(phrase)
+            liste = aria_jeu.notes()
+            if not n or not 1 <= n <= len(liste):
+                self.voix.parler("Dis-moi le numéro de la note (« mes notes du jeu » pour les voir).")
+                return
+            self.voix.parler(f"Je retire la note « {liste[n - 1]['texte']} » ?", brut=True)
+            if self.confirmer():
+                aria_jeu.retirer_note(n - 1)
+                self.voix.parler("C'est retiré.")
+            else:
+                self.voix.parler("D'accord, je la garde.")
+            return
+        if re.match(r"(mes |les |tes )?notes", phrase):
+            liste = aria_jeu.notes()
+            if not liste:
+                self.voix.parler(f"Aucune note pour {nom}. Dis « note pour mon jeu : … » quand tu veux.")
+                return
+            t = Table(title=f"🎮 Notes de développement — {nom}", border_style="cyan")
+            t.add_column("N°", style="bold yellow")
+            t.add_column("Quand", style="dim", no_wrap=True)
+            t.add_column("Note")
+            t.add_column("Branche", style="dim")
+            for i, n in enumerate(liste, 1):
+                t.add_row(str(i), date_lisible(n["date"])[:5] + " " + n["date"][11:16], n["texte"], n.get("branche", ""))
+            console.print(t)
+            self.voix.parler(f"Ta dernière note : « {liste[-1]['texte']} ».", brut=True)
+            return
+        if re.match(r"(compile|compiler|recompile|build)", phrase):
+            if self.compilation["en_cours"]:
+                self.voix.parler(f"La compilation est déjà en cours ({self.compilation['etape']}).", brut=True)
+                return
+            self.voix.parler(f"Je compile {nom} (cmake --build, cible {r['cible']}) ?", brut=True)
+            if not self.confirmer():
+                self.voix.parler("D'accord, je ne compile pas.")
+                return
+            self.lancer_compilation()
+            self.voix.parler("C'est parti. Je te préviens quand c'est fini.")
+            return
+        if re.match(r"(lance|lancer|ouvre|demarre)", phrase):
+            if aria_jeu.en_cours(r):
+                self.voix.parler(f"{nom} tourne déjà.")
+                return
+            try:
+                aria_jeu.lancer(r)
+            except aria_jeu.ErreurJeu as e:
+                self.voix.parler(f"Je ne peux pas lancer {nom} : {e}.", brut=True)
+                return
+            self.surveillant_jeu.dernier_regard = 0
+            self.voix.parler(f"Je lance {nom}. Bon jeu !")
+            return
+        # où en est mon jeu ?
+        try:
+            e = aria_jeu.etat(r)
+        except aria_jeu.ErreurJeu as err:
+            self.voix.parler(f"Je ne peux pas lire l'état de {nom} : {err}.", brut=True)
+            return
+        t = Table(title=f"🎮 {nom} — branche {e['branche']}", border_style="cyan", show_header=False)
+        t.add_column(style="dim", no_wrap=True)
+        t.add_column()
+        for c in e["commits"][:5]:
+            t.add_row(c["quand"], f"{c['message']} [dim]({c['hash']})[/]")
+        if e["modifies"]:
+            t.add_row("modifiés", ", ".join(e["modifies"][:8]) + ("…" if len(e["modifies"]) > 8 else ""))
+        if e["nouveaux"]:
+            t.add_row("non suivis", ", ".join(e["nouveaux"][:6]) + ("…" if len(e["nouveaux"]) > 6 else ""))
+        for w in e["worktrees"]:
+            t.add_row("autre copie", f"{w['dossier']} (branche {w['branche']})")
+        console.print(t)
+        self.voix.parler(aria_jeu.resume(e, aria_jeu.notes(), court=True), brut=True)
+
+    def contexte_jeu(self, message: str) -> str:
+        """L'état réel du jeu pour le modèle, seulement quand le message en parle."""
+        r = aria_jeu.reglages(self.config)
+        mots = normaliser(message)
+        cles = ["jeu", "mana", "echo", "commit", "branche", "compil", "code", "dev", "niveau", "quete"]
+        if not any(re.search(rf"\b{c}", mots) for c in cles):
+            return ""
+        return aria_jeu.contexte_modele(r)
+
+    def lancer_compilation(self) -> bool:
+        if self.compilation["en_cours"]:
+            return False
+        self.compilation.update(en_cours=True, etape="je prépare…", resultat=None)
+        r = aria_jeu.reglages(self.config)
+
+        def fil():
+            try:
+                res = aria_jeu.compiler(r, lambda e: self.compilation.__setitem__("etape", e))
+            except aria_jeu.ErreurJeu as e:
+                res = {"ok": False, "duree": 0, "erreurs": [str(e)], "fin": []}
+            self.compilation.update(resultat=res, en_cours=False, a_annoncer=True)
+        threading.Thread(target=fil, daemon=True).start()
+        return True
+
+    def annoncer_compilation(self) -> None:
+        res = self.compilation.get("resultat") or {}
+        nom = aria_jeu.reglages(self.config)["nom"]
+        if res.get("ok"):
+            self.voix.parler(f"🎮 {nom} est compilé ({int(res['duree'])} s). Dis « lance mon jeu » pour l'essayer.",
+                             style=COULEUR_OK, brut=True)
+            return
+        for ligne in res.get("erreurs", [])[:6] or res.get("fin", [])[-6:]:
+            console.print(Text("  " + ligne[:220], style="red"))
+        self.voix.parler(f"🎮 La compilation de {nom} a échoué ({len(res.get('erreurs', []))} erreur(s)). "
+                         "Les premières lignes sont affichées.", style="bold red", brut=True)
+        self.notifier(f"La compilation de {nom} a échoué.")
 
     def souvenirs_a_jour(self, choisis: list[dict]) -> list[dict]:
         """Les souvenirs donnés au modèle, avec les noms corrigés sur ta fiche (« Néon Rift » → « Mana-World »),

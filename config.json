@@ -195,6 +195,14 @@
   "agenda": {
     "calendrier": ""
   },
+  "jeu": {
+    "nom": "Mana World",
+    "dossier": "",
+    "sous_dossier": "mana-world",
+    "executable": "build/mana",
+    "dossier_build": "build",
+    "cible": "mana"
+  },
   "briefing": {
     "auto": true,
     "heure_matin": 5,

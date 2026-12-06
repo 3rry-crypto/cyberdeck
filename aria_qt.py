@@ -933,7 +933,8 @@ class FenetreAria(QMainWindow):
             b.clicked.connect(lambda _c=False, n=i: self.envoyer(f"lancer {n}"))
             grille.addWidget(b, (i - 1) // 2, (i - 1) % 2)
         droite.addLayout(grille)
-        for texte, nom_objet, action in (("📅 Mon agenda (F10)", "agenda", self.ouvrir_agenda),
+        for texte, nom_objet, action in (("🎮 Mana World", "jeu", self.ouvrir_jeu),
+                                          ("📅 Mon agenda (F10)", "agenda", self.ouvrir_agenda),
                                           ("▦ Mes applications (F4)", "applis", lambda: self.envoyer("mes applications")),
                                           ("✉ Mes mails (F8)", "mails", lambda: self.parcourir_mails())):
             b = QPushButton(texte, objectName=nom_objet)
@@ -1138,6 +1139,12 @@ class FenetreAria(QMainWindow):
         journal = lambda texte: self.ecrire(Text(texte, style="green"))
         self._ouvrir_unique("dialogue_souvenirs",
                             lambda: aria_qt_parametres.DialogueSouvenirs(self, self.moteur, journal))
+
+    def ouvrir_jeu(self) -> None:
+        """🎮 Ton jeu : état du dépôt, notes de développement, compiler, lancer."""
+        import aria_qt_jeu
+        journal = lambda texte: self.ecrire(Text(texte, style="cyan"))
+        self._ouvrir_unique("dialogue_jeu", lambda: aria_qt_jeu.DialogueJeu(self, self.moteur, journal))
 
     def ouvrir_fiche(self) -> None:
         """🪪 Ce qu'ARIA sait de sûr sur toi (toujours donné au modèle)."""
