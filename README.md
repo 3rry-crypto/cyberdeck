@@ -441,6 +441,15 @@ Réglages (`ia_locale` dans `config.json`) : `modele_vecteurs` (`""` pour désac
 
 ## Historique des versions
 
+- **v0.37** : agenda iCloud en écriture, toujours après « oui ». « note un rendez-vous chez le dentiste
+  mardi à 14h30 », « ajoute réunion Katzen le 12 décembre de 10h à 11h30 au bureau », « … rappelle-moi
+  1 heure avant » (alarme, qui sonne aussi sur l'iPhone), « déplace le dentiste à jeudi 16h », « annule le
+  rdv de demain matin », « remets le rendez-vous ». Dates comprises par des règles. Si le RDV a changé
+  sur l'iPhone entre-temps, rien n'est écrasé (ETag). Jamais de participants ; calendriers partagés en
+  lecture seule, RDV répétés ou avec participants non modifiés. RDV supprimés gardés dans
+  `~/.config/cyberdeck/agenda_corbeille.json`. Calendrier par défaut : `agenda › calendrier` dans
+  `config.json` (sinon Domicile / Personnel, ou le premier modifiable).
+
 - **v0.36** : liens cliquables dans la fenêtre Qt (et dans Konsole) : sources [1] [2] sous les réponses
   web et les comparatifs, titres des résultats, actualités, vidéos, pages surveillées, journal du web,
   et toute adresse http(s) écrite en clair. Ils s'ouvrent dans ton navigateur.

@@ -178,6 +178,9 @@
       "Jeuxvideo.com": "https://www.jeuxvideo.com/rss/rss.xml"
     }
   },
+  "agenda": {
+    "calendrier": ""
+  },
   "briefing": {
     "actualites": true,
     "sources_actualites": 2,

@@ -307,6 +307,8 @@ class Aria:
               "lis sans demander", "lire sans demander", "ne demande plus", "sites connus", "sites autorises"],
              self.cmd_sites),
             (self.MOTS_SURVEILLER, self.cmd_surveiller),
+            (self.MOTS_RDV_AJOUTER + self.MOTS_RDV_DEPLACER + self.MOTS_RDV_ANNULER + self.MOTS_RDV_RESTAURER,
+             self.cmd_rdv),       # (testé aussi avant les rappels, dans repondre ; ici pour les coquilles)
             (["compare", "comparer", "comparaison entre", "fais une comparaison", "quelle difference entre",
               "difference entre", "lequel est le mieux entre", "lequel choisir entre", "vaut il mieux"],
              self.cmd_comparer),
@@ -626,7 +628,7 @@ class Aria:
                                     self.cmd_ranger,
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
-                                    self.cmd_sites, self.cmd_surveiller, self.cmd_comparer,
+                                    self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -668,6 +670,10 @@ class Aria:
         nom_ia = normaliser(self.config["nom_ia"])
         if sans_nom.startswith(nom_ia + " "):          # « ARIA, lance htop » -> « lance htop »
             sans_nom = sans_nom[len(nom_ia) + 1:]
+        # 0. L'agenda en écriture (« note un rdv… rappelle-moi 1 h avant ») passe AVANT les rappels
+        if self.est_rdv(sans_nom):
+            self.cmd_rdv(sans_nom)
+            return
         # 0. Un rappel ou un minuteur (« rappelle-moi dans 10 minutes de… »)
         if self.rappel(sans_nom, original or phrase):
             return
@@ -857,6 +863,9 @@ class Aria:
         t.add_row("cherche <…> sur youtube / google", "Une recherche (aussi « mets Daft Punk sur YouTube »)")
         t.add_row("qu'as-tu consulté aujourd'hui ?", "Journal du web : sites lus par ARIA (aussi hier, la semaine ; "
                   "« efface le journal du web »)")
+        t.add_row("note un rdv chez le dentiste mardi à 14h30", "Ajoute à ton agenda iCloud, après confirmation "
+                  "(« … rappelle-moi 1 h avant », « de 10h à 11h30 au bureau »)")
+        t.add_row("déplace le dentiste à jeudi 16h", "Aussi « annule le rdv de demain matin », « remets le rendez-vous »")
         t.add_row("résume <lien YouTube>", "Résumé d'une vidéo d'après ses sous-titres (ou une question : "
                   "« <lien> il parle de quoi sur l'énergie ? »)")
         t.add_row("compare <A> et <B>", "Deux recherches, les pages lues, un tableau et un verdict (~ 2 min)")
@@ -2746,6 +2755,215 @@ class Aria:
         morceaux = [a["nom"] + (f", batterie à {a['batterie']} %" if a["batterie"] is not None else "")
                     for a in bt["appareils"]]
         self.voix.parler("Connecté en Bluetooth : " + " ; ".join(morceaux) + ".", brut=True)
+
+    # ---------------- agenda : ajouter, déplacer, annuler (toujours après confirmation) ----------------
+
+    MOTS_RDV_AJOUTER = ["note un rendez vous", "note moi un rendez vous", "ajoute un rendez vous", "mets un rendez vous",
+                        "cree un rendez vous", "programme un rendez vous", "planifie un rendez vous",
+                        "prends un rendez vous", "prends rendez vous", "note un rdv", "ajoute un rdv", "mets un rdv",
+                        "rdv chez", "rendez vous chez", "note dans mon agenda", "ajoute dans mon agenda",
+                        "ajoute a mon agenda", "mets dans mon agenda", "note dans l agenda", "ajoute a l agenda",
+                        "ajoute au calendrier", "ajoute dans mon calendrier", "inscris dans mon agenda",
+                        "nouveau rendez vous", "nouveau rdv", "note dans mon calendrier", "mets dans mon calendrier"]
+    MOTS_RDV_DEPLACER = ["deplace le", "deplace mon", "deplace la", "decale le", "decale mon", "decale la",
+                         "repousse le", "repousse mon", "reporte le", "reporte mon", "avance le", "avance mon",
+                         "change l heure du", "change l heure de", "change la date du", "change la date de"]
+    MOTS_RDV_ANNULER = ["annule le rendez vous", "annule mon rendez vous", "annule le rdv", "annule mon rdv",
+                        "supprime le rendez vous", "supprime mon rendez vous", "supprime le rdv", "supprime mon rdv",
+                        "efface le rendez vous", "efface le rdv", "retire de mon agenda", "enleve de mon agenda",
+                        "supprime de mon agenda", "efface de mon agenda", "annule dans mon agenda"]
+    MOTS_RDV_RESTAURER = ["remets le rendez vous", "restaure le rendez vous", "remets le rdv", "annule la suppression",
+                          "remets le dernier rendez vous"]
+    MOTS_PAS_UN_RDV = {"rendez", "vous", "rdv", "agenda", "calendrier", "mon", "ma", "mes", "le", "la", "les", "de",
+                       "du", "des", "deplace", "decale", "repousse", "reporte", "avance", "annule", "supprime",
+                       "efface", "retire", "enleve", "change", "heure", "date", "dans", "chez", "avec", "un", "une",
+                       "l", "d", "au", "a", "pour", "stp", "svp", "aria", "matin", "soir", "apres", "midi"}
+
+    def est_rdv(self, phrase: str) -> bool:
+        """Une phrase d'agenda en écriture ? (testé avant les rappels : « rappelle-moi 1 h avant » est l'alarme du RDV)"""
+        return contient(phrase, self.MOTS_RDV_AJOUTER + self.MOTS_RDV_DEPLACER + self.MOTS_RDV_ANNULER
+                        + self.MOTS_RDV_RESTAURER) and not contient(phrase, ["qu est ce que", "j ai quoi"])
+
+    def cmd_rdv(self, phrase: str) -> None:
+        if contient(phrase, self.MOTS_RDV_RESTAURER):
+            self.rdv_restaurer()
+        elif contient(phrase, self.MOTS_RDV_ANNULER):
+            self.rdv_annuler(phrase)
+        elif contient(phrase, self.MOTS_RDV_DEPLACER):
+            self.rdv_deplacer(phrase)
+        else:
+            self.rdv_ajouter(phrase)
+
+    def _calendrier_choisi(self, phrase: str, cals: list[dict]) -> dict:
+        for c in cals:                       # « … dans le calendrier Travail »
+            if c.get("ecriture", True) and re.search(rf"\b{re.escape(normaliser(c['nom']))}\b", phrase):
+                return c
+        return aria_agenda.calendrier_par_defaut(cals, self.config.get("agenda", {}).get("calendrier"))
+
+    def rdv_ajouter(self, phrase: str) -> None:
+        original = getattr(self, "phrase_brute", "") or phrase
+        rdv = aria_agenda.comprendre_rdv(original)
+        if rdv is None:
+            reponse = console.input("[bold yellow]TOI ›[/] [dim](Pour quand ? ex. « mardi à 14h30 » · vide pour "
+                                    "annuler)[/] ").strip()
+            if not reponse:
+                self.voix.parler("D'accord, je n'ajoute rien.")
+                return
+            original = f"{original} {reponse}"
+            rdv = aria_agenda.comprendre_rdv(original)
+            if rdv is None:
+                self.voix.parler("Je n'ai pas compris la date. Essaie par exemple : « note un rendez-vous chez le "
+                                 "dentiste mardi à 14h30 ».")
+                return
+        if not rdv["titre"]:
+            rdv["titre"] = console.input("[bold yellow]TOI ›[/] [dim](Quel titre pour ce rendez-vous ?)[/] ").strip()
+            if not rdv["titre"]:
+                self.voix.parler("D'accord, je n'ajoute rien.")
+                return
+        try:
+            with console.status("[cyan]📅 Je regarde ton agenda iCloud…[/]", spinner="dots"):
+                cals = aria_agenda.calendriers()
+                cal = self._calendrier_choisi(phrase, cals)
+                deja = [e for e in aria_agenda.evenements(rdv["debut"].astimezone(), rdv["fin"].astimezone())
+                        if not e["journee"]] if not rdv["journee"] else []
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        if deja:
+            console.print(Text("⚠ Déjà prévu à ce moment-là : " + " ; ".join(aria_agenda.decrire(e) for e in deja),
+                               style="yellow"))
+        self.voix.parler(aria_agenda.decrire_rdv(rdv, cal["nom"]) + ". Je l'ajoute ?", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord, je n'ajoute rien.")
+            return
+        try:
+            with console.status("[cyan]📅 J'ajoute le rendez-vous…[/]", spinner="dots"):
+                aria_agenda.creer(cal, rdv["titre"], rdv["debut"], rdv["fin"], rdv["journee"], rdv["lieu"], "",
+                                  rdv["alarme"])
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(f"Je n'ai pas pu l'ajouter : {e}", style="yellow", brut=True)
+            return
+        self.voix.parler(f"C'est noté dans ton agenda (calendrier {cal['nom']}). Il apparaîtra aussi sur ton iPhone.",
+                         brut=True)
+
+    def _trouver_rdv(self, cible: str, verbe: str) -> dict | None:
+        """Le RDV dont parle « le dentiste », « le rendez-vous de demain matin » : un seul, ou on demande lequel."""
+        q = aria_agenda.comprendre_quand(cible)
+        maintenant = datetime.now()
+        if q["jour"]:
+            debut = datetime.combine(q["jour"], datetime.min.time())
+            fin = debut + timedelta(days=1)
+        else:
+            debut, fin = maintenant, maintenant + timedelta(days=90)
+        with console.status("[cyan]📅 Je cherche dans ton agenda iCloud…[/]", spinner="dots"):
+            evts = aria_agenda.evenements(debut.astimezone(), fin.astimezone())
+        reste = cible
+        for m in q["morceaux"]:
+            reste = reste.replace(m, " ")
+        cles = [m for m in reste.split() if len(m) >= 3 and m not in self.MOTS_PAS_UN_RDV and not m.isdigit()]
+        if cles:
+            evts = [e for e in evts if any(c in normaliser(e["titre"] + " " + e.get("lieu", "")) for c in cles)]
+        if q["moment"]:
+            bornes = {"matin": (0, 12), "apres midi": (12, 18), "soir": (18, 24)}[q["moment"]]
+            evts = [e for e in evts if not e["journee"] and bornes[0] <= e["debut"].hour < bornes[1]]
+        if q["debut"]:
+            evts = [e for e in evts if (e["debut"].hour, e["debut"].minute) == q["debut"]] or evts
+        if not evts:
+            self.voix.parler("Je ne trouve pas ce rendez-vous dans ton agenda"
+                             + (f" ({' '.join(cles)})" if cles else "") + ".", brut=True)
+            return None
+        if len(evts) == 1:
+            return evts[0]
+        evts = evts[:9]
+        t = Table(border_style="cyan", title=f"📅 Lequel {verbe} ?", show_header=False)
+        for i, e in enumerate(evts, 1):
+            t.add_row(str(i), aria_agenda.jour_lisible(e["debut"].date()), aria_agenda.decrire(e),
+                      Text(e["calendrier"], style="dim"))
+        console.print(t)
+        choix = console.input("[bold yellow]TOI ›[/] [dim](le numéro · vide pour annuler)[/] ").strip()
+        if not choix.isdigit() or not 1 <= int(choix) <= len(evts):
+            self.voix.parler("D'accord, je ne fais rien.")
+            return None
+        return evts[int(choix) - 1]
+
+    def rdv_deplacer(self, phrase: str) -> None:
+        """« déplace le dentiste à jeudi 16h », « décale le rdv de demain à 15h »."""
+        cible, nouveau = phrase, None
+        for m in re.finditer(r"\b(?:a|au|pour|vers|en|sur)\b", phrase):
+            q = aria_agenda.comprendre_quand(phrase[m.end():])
+            if q["jour"] or q["debut"] or q["moment"]:
+                cible, nouveau = phrase[:m.start()], q
+                break
+        if nouveau is None:
+            self.voix.parler("À quand je le déplace ? Par exemple : « déplace le dentiste à jeudi 16h ».")
+            return
+        try:
+            evt = self._trouver_rdv(cible, "je déplace")
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        if not evt:
+            return
+        jour = nouveau["jour"] or evt["debut"].date()
+        heure = nouveau["debut"] or ((aria_agenda.MOMENTS[nouveau["moment"]], 0) if nouveau["moment"]
+                                     else (evt["debut"].hour, evt["debut"].minute))
+        debut = datetime.combine(jour, datetime.min.time()).replace(hour=heure[0], minute=heure[1])
+        if evt["journee"] and not nouveau["debut"]:
+            debut = datetime.combine(jour, datetime.min.time())
+        fin = debut + (evt["fin"] - evt["debut"])
+        apres = {**evt, "debut": debut, "fin": fin}
+        self.voix.parler(f"Je déplace « {evt['titre']} » : {aria_agenda.decrire_rdv(evt).split(' : ')[0]} → "
+                         f"{aria_agenda.decrire_rdv(apres).split(' : ')[0]} ?", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord, je ne change rien.")
+            return
+        try:
+            with console.status("[cyan]📅 Je déplace le rendez-vous…[/]", spinner="dots"):
+                aria_agenda.modifier(evt, debut, fin)
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        self.voix.parler("C'est fait, le rendez-vous est déplacé.")
+
+    def rdv_annuler(self, phrase: str) -> None:
+        """« annule le rendez-vous de demain matin », « supprime le rdv chez le dentiste »."""
+        try:
+            evt = self._trouver_rdv(phrase, "j'annule")
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        if not evt:
+            return
+        self.voix.parler(f"J'annule « {evt['titre']} » ({aria_agenda.decrire_rdv(evt).split(' : ')[0]}) ?", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord, je le garde.")
+            return
+        try:
+            with console.status("[cyan]📅 Je supprime le rendez-vous…[/]", spinner="dots"):
+                aria_agenda.supprimer(evt)
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        self.voix.parler("C'est annulé. Je l'ai gardé de côté : dis « remets le rendez-vous » si c'était une erreur.")
+
+    def rdv_restaurer(self) -> None:
+        corbeille = aria_agenda.lire_corbeille()
+        if not corbeille:
+            self.voix.parler("Je n'ai aucun rendez-vous supprimé à remettre.")
+            return
+        dernier = corbeille[-1]
+        quand = datetime.fromisoformat(dernier["debut"])
+        self.voix.parler(f"Je remets « {dernier['titre']} » ({aria_agenda.jour_lisible(quand.date())}) dans ton "
+                         "agenda ?", brut=True)
+        if not self.confirmer():
+            self.voix.parler("D'accord.")
+            return
+        try:
+            aria_agenda.restaurer_dernier()
+        except aria_agenda.ErreurAgenda as e:
+            self.voix.parler(str(e), style="yellow", brut=True)
+            return
+        self.voix.parler("C'est remis dans ton agenda.")
 
     def cmd_agenda(self, phrase: str) -> None:
         """« mon agenda », « qu'est-ce que j'ai demain ? », « mon prochain rendez-vous »… (iCloud, lecture seule)."""
