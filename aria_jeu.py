@@ -270,9 +270,18 @@ def lancer(r: dict, arguments: list[str] | None = None, copie: Path | None = Non
     env = dict(os.environ)
     if r.get("modele_echo"):
         env["MANA_ECHO_MODELE"] = r["modele_echo"]   # lu par Écho (assets/echo/reglages.txt sinon)
-    p = subprocess.Popen([str(exe), *(arguments or [])], cwd=d, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    # Ce que le jeu écrit (raylib, lignes « [Écho] … ») va dans un journal, pour diagnostiquer après
+    # coup. Un fichier par partie ; la partie d'avant est gardée en jeu.log.1.
+    JOURNAL_JEU.parent.mkdir(parents=True, exist_ok=True)
+    if JOURNAL_JEU.exists():
+        JOURNAL_JEU.replace(JOURNAL_JEU.with_suffix(".log.1"))
+    with open(JOURNAL_JEU, "wb") as journal:
+        p = subprocess.Popen([str(exe), *(arguments or [])], cwd=d, stdin=subprocess.DEVNULL,
+                             stdout=journal, stderr=subprocess.STDOUT, start_new_session=True, env=env)
     return p.pid
+
+
+JOURNAL_JEU = Path.home() / ".local" / "share" / "cyberdeck" / "journaux" / "jeu.log"
 
 
 # -- pour le modèle et pour toi ---------------------------------------------------
