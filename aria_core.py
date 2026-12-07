@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.47.5"
+VERSION = "0.47.6"
 
 
 def utiliser_venv() -> None:
@@ -678,6 +678,39 @@ class Cerveau:
             return False
 
     def demander_flux(self, question: str, systeme: str, contexte: str = "") -> Iterator[str]:
+        """Comme _flux_brut, mais phrase par phrase : une phrase qui promet ce qu'ARIA ne sait pas
+        faire (télécharger, enregistrer dans un dossier, chercher « plus tard ») est retirée, et une
+        seule précision honnête la remplace à la fin."""
+        tampon, retire, premier = "", False, True
+        for morceau in self._flux_brut(question, systeme, contexte, self._promesses_vues):
+            tampon += morceau
+            while True:
+                m = FIN_DE_PHRASE.search(tampon)
+                if not m:
+                    break
+                phrase, tampon = tampon[:m.end()], tampon[m.end():]
+                if promesse_impossible(phrase):
+                    retire = True
+                    continue
+                if premier:
+                    phrase, premier = phrase.lstrip(), False
+                yield phrase
+        if tampon:
+            if promesse_impossible(tampon):
+                retire = True
+            else:
+                yield tampon.lstrip() if premier else tampon
+                premier = False
+        if retire:
+            yield ("" if premier else "\n") + PRECISION_PROMESSE
+
+    def _promesses_vues(self, texte: str) -> str:
+        """Texte gardé en mémoire courte : sans les promesses retirées (sinon le modèle s'en inspire)."""
+        phrases = re.split(r"(?<=[.!?…])\s+", texte)
+        garde = [p for p in phrases if not promesse_impossible(p)]
+        return " ".join(garde) if len(garde) != len(phrases) else texte
+
+    def _flux_brut(self, question: str, systeme: str, contexte: str = "", nettoyer=None) -> Iterator[str]:
         """Pose la question au modèle et renvoie la réponse MORCEAU PAR MORCEAU,
         au fur et à mesure qu'Ollama l'écrit (« stream »).
 
@@ -730,7 +763,12 @@ class Cerveau:
         texte = "".join(morceaux).strip()
         if not texte:
             raise CerveauIndisponible("réponse vide")
-        self._retenir(question, texte, envoye, "".join(brut))
+        brut_txt = "".join(brut)
+        if nettoyer:
+            propre = nettoyer(texte) or PRECISION_PROMESSE
+            if propre != texte:   # promesse retirée : on garde la version propre (le cache est perdu une fois)
+                texte, brut_txt = propre, propre
+        self._retenir(question, texte, envoye, brut_txt)
 
     def demander(self, question: str, systeme: str) -> str:
         """Même chose que demander_flux, mais renvoie la réponse complète d'un coup."""
@@ -799,6 +837,25 @@ class Cerveau:
 # --------------------------------------------------------------------------
 # Niveau 1 : compréhension par mots-clés
 # --------------------------------------------------------------------------
+
+FIN_DE_PHRASE = re.compile(r"[.!?…][\"»”)]*\s+")
+PRECISION_PROMESSE = ("(Je ne peux ni télécharger de fichiers ni chercher entre deux messages : "
+                      "dis « cherche sur internet … » et je te donne des liens, c'est toi qui télécharges.)")
+_PROMESSE = re.compile(
+    r"\b(je vais|je m'en vais|je vais (?:donc|alors|aussi|egalement)|je m'occupe|je me charge|je commence"
+    r"|je lance|je peux (?:aussi )?(?:telecharger|enregistrer)|je te les enverrai|je t'enverrai"
+    r"|je telechargerai|j'enregistrerai|je rechercherai|j'explorerai)\b"
+    r".{0,160}?\b(telecharg\w*|enregistr\w*|sauvegard\w*|dossier|explor\w*|recherch\w*|parcour\w*"
+    r"|fouill\w*|galeries?|forums?|envoy\w*|enverr\w*|filtr\w*)")
+
+
+def promesse_impossible(phrase: str) -> bool:
+    """Vrai si la phrase promet ce qu'ARIA ne sait pas faire seule : télécharger des fichiers,
+    les ranger dans un dossier, explorer des sites ou chercher plus tard (entre deux messages)."""
+    t = unicodedata.normalize("NFD", phrase.lower().replace("’", "'"))
+    t = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
+    return bool(_PROMESSE.search(t))
+
 
 def normaliser(texte: str) -> str:
     """'Quelle Température ?' -> 'quelle temperature'"""
