@@ -42,7 +42,7 @@ FICHIER_REGLAGES_PERSO = DOSSIER_MEMOIRE / "reglages_perso.json"
 FICHIER_JOURNAL = DOSSIER_MEMOIRE / "journal.json"
 TAILLE_MAX_JOURNAL = 500  # entrées conservées (ARIA n'en relit que quelques-unes à la fois)
 
-VERSION = "0.47.4"
+VERSION = "0.47.5"
 
 
 def utiliser_venv() -> None:
@@ -393,7 +393,13 @@ GARDE_FOUS = ("N'invente rien sur lui : parle seulement de ce qu'il vient de dir
               "ou en cas de vrai problème (batterie sous 20 %, température au-dessus de 85 °C). Ne propose de "
               "lancer un programme que s'il le demande. Tu n'écris pas le code de ses projets (c'est lui, avec "
               "Claude) : ne dis jamais que tu as mis en place, codé, testé ou installé quelque chose, ni que "
-              "quelque chose « fonctionne parfaitement » si tu ne l'as pas vu dans le contexte.")
+              "quelque chose « fonctionne parfaitement » si tu ne l'as pas vu dans le contexte. "
+              "Tu ne télécharges aucun fichier (tu lis seulement des pages de texte) et tu ne travailles pas "
+              "entre deux messages : ne promets jamais de télécharger, d'enregistrer dans un dossier, "
+              "d'explorer des sites ou de faire une recherche « plus tard ». S'il veut des fichiers ou une "
+              "recherche, dis-le en une phrase et propose-lui de dire « cherche sur internet … » : tu lui "
+              "donneras des liens, c'est lui qui télécharge et vérifie les licences. N'invente pas de sites, "
+              "de collections ni de licences.")
 TON = ("TON : reste posée, comme une collègue de confiance, pas une admiratrice. Pas de compliments "
        "automatiques ni de phrases du genre « c'est une excellente idée », « je suis contente que », « je suis "
        "ravie que », « c'est super » ; ne dis pas que ses choix te rassurent ou t'enthousiasment. Ne commence "
