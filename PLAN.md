@@ -192,4 +192,10 @@ Proposées le 06/12/2026, par ordre d'intérêt :
      la simplicité (LuneTube lit déjà le mp3 avec mpg123).
    - À décider : fréquence des flashs, qui les écrit (toi, ou ARIA propose et tu choisis), branche du jeu.
 
+8. **Le dragon qui rêve sous la ville (Mana World)** (idée d'ARIA, piste n° 2 retenue par toi) — un
+   dragon dort sous la Ville des Brumes ; la brume est son rêve, et ses rêves débordent et déforment
+   la réalité (rues qui changent de place, escalier qui apparaît au quai est). Rumeurs d'abord
+   (Radio Brume : faites), puis une quête sous les quais, des lieux qui changent, et une rencontre
+   par le dialogue. Détails : LORE-dragon-de-la-brume.md dans le dépôt du jeu.
+
 Déjà notés plus haut et toujours à faire par toi : le diagnostic Gmail (section 4).
