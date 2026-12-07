@@ -1253,7 +1253,8 @@ class FenetreAria(QMainWindow):
             import aria_mobile
             self.mobile = aria_mobile.ServeurMobile(
                 reglages, self.moteur.config["nom_ia"],
-                lambda texte: self.depuis_moteur(self.envoyer, texte))
+                lambda texte: self.depuis_moteur(self.envoyer, texte),
+                self._transcrire_mobile)
             self.mobile.demarrer()
         except Exception as e:
             self.mobile = None
@@ -1263,6 +1264,13 @@ class FenetreAria(QMainWindow):
         aria_voix.Parole.ecouteurs.append(self.mobile.audio)   # la voix est chargée plus tard, dans le moteur
         # Après l'écran de démarrage (qui efface la discussion) ; « téléphone » le remontre ensuite.
         QTimer.singleShot(6000, self.montrer_qr_mobile)
+
+    def _transcrire_mobile(self, pcm: bytes) -> str | None:
+        """Le micro du téléphone passe par le même Whisper que le micro du PC."""
+        ecoute = self.moteur.ecoute
+        if not ecoute.prete:
+            return None
+        return ecoute.transcrire(pcm)
 
     def montrer_qr_mobile(self) -> None:
         if not self.mobile:

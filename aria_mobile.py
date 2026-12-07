@@ -93,8 +93,11 @@ def en_wav(donnees: bytes, frequence: int, canaux: int) -> bytes:
 
 
 class ServeurMobile:
-    def __init__(self, reglages: dict, nom_ia: str, recevoir):
-        """recevoir(texte) : appelé quand le téléphone envoie un message."""
+    def __init__(self, reglages: dict, nom_ia: str, recevoir, transcrire=None):
+        """recevoir(texte) : appelé quand le téléphone envoie un message.
+        transcrire(pcm_int16_16khz) -> texte : la reconnaissance vocale du PC (Whisper), ou None."""
+        self.transcrire = transcrire
+        self._verrou_micro = threading.Lock()
         self.port = int(reglages.get("port", 8765))
         self.nom_ia = nom_ia
         self.recevoir = recevoir
@@ -169,6 +172,30 @@ class ServeurMobile:
                 self._audios.popitem(last=False)
         self._diffuser({"t": "audio", "id": num, "gen": generation})
 
+    def transcrire_enregistrement(self, son: bytes) -> tuple[str, str]:
+        """(texte, erreur) : décode l'enregistrement du téléphone avec ffmpeg, puis Whisper."""
+        import subprocess
+        import tempfile
+        if self.transcrire is None:
+            return "", "La reconnaissance vocale du PC n'est pas prête."
+        with tempfile.NamedTemporaryFile(suffix=".audio") as f:
+            f.write(son)
+            f.flush()
+            try:
+                pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", f.name, "-f", "s16le",
+                                      "-ac", "1", "-ar", "16000", "pipe:1"],
+                                     capture_output=True, timeout=30).stdout
+            except (OSError, subprocess.SubprocessError):
+                return "", "ffmpeg n'a pas pu lire l'enregistrement."
+        if len(pcm) < 16000:   # moins d'une demi-seconde
+            return "", "Je n'ai rien entendu."
+        with self._verrou_micro:   # une transcription à la fois
+            try:
+                texte = (self.transcrire(pcm) or "").strip()
+            except Exception as e:
+                return "", f"Erreur de transcription : {e}"
+        return texte, "" if texte else "Je n'ai pas compris."
+
     # -- serveur ---------------------------------------------------------------
     def demarrer(self) -> None:
         mobile = self
@@ -239,7 +266,11 @@ class ServeurMobile:
                 self._repondre(404, b"", "text/plain")
 
             def do_POST(self):
-                if urlparse(self.path).path != "/dire" or not self._cookie_ok():
+                if not self._cookie_ok():
+                    return self._refus()
+                if urlparse(self.path).path == "/ecoute":
+                    return self._ecoute()
+                if urlparse(self.path).path != "/dire":
                     return self._refus()
                 taille = min(int(self.headers.get("Content-Length", 0) or 0), 4000)
                 try:
@@ -250,6 +281,18 @@ class ServeurMobile:
                 if texte:
                     mobile.recevoir(texte)
                 self._repondre(204, b"", "text/plain")
+
+            def _ecoute(self):
+                """Le micro du téléphone : un enregistrement (mp4/webm) -> texte par le Whisper du PC."""
+                taille = int(self.headers.get("Content-Length", 0) or 0)
+                if not 0 < taille <= 8_000_000:
+                    return self._repondre(413, b"{}", "application/json")
+                son = self.rfile.read(taille)
+                texte, erreur = mobile.transcrire_enregistrement(son)
+                if texte:
+                    mobile.recevoir(texte)
+                corps = json.dumps({"texte": texte, "erreur": erreur}, ensure_ascii=False).encode()
+                self._repondre(200, corps, "application/json; charset=utf-8")
 
             def _flux(self):
                 q: queue.Queue = queue.Queue(maxsize=500)
@@ -324,6 +367,11 @@ PAGE = r"""<!DOCTYPE html>
     padding:9px 14px; font:16px -apple-system, sans-serif; }
   button[type=submit] { background:var(--cyan); color:#001; border:0; border-radius:18px; padding:0 16px;
     font-weight:bold; }
+  #micro { background:#10202a; color:var(--cyan); border:1px solid var(--cyan); border-radius:18px;
+    padding:0 14px; font-size:18px; }
+  #micro.ecoute { background:#ff3b6b; color:#fff; border-color:#ff3b6b; animation:pulse 1s infinite; }
+  #micro.attente { opacity:.5; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 8px rgba(255,59,107,.25); } }
   a { color:var(--cyan); }
 </style></head>
 <body>
@@ -339,7 +387,8 @@ PAGE = r"""<!DOCTYPE html>
 </div>
 <div id="activite"></div>
 <div id="discussion"><div id="encours"></div></div>
-<form id="f"><input id="saisie" autocomplete="off" placeholder="Parle à ARIA…">
+<form id="f"><button type="button" id="micro" title="Parler">🎤</button>
+<input id="saisie" autocomplete="off" placeholder="Parle à ARIA…">
 <button type="submit">➤</button></form>
 <script>
 const NOM = __NOM__;
@@ -429,6 +478,40 @@ document.getElementById('f').onsubmit = ev => {
   champ.value = '';
   fetch('/dire', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
                   body: JSON.stringify({texte})});
+};
+
+// --- le micro : un toucher pour parler, un second pour envoyer (HTTPS obligatoire) ---
+const micro = document.getElementById('micro');
+let enregistreur = null, morceaux = [], flux = null;
+function etatMicro(e) { micro.className = e; micro.textContent = e === 'attente' ? '…' : '🎤'; }
+function dire(msg) { document.getElementById('activite').textContent = msg; }
+micro.onclick = async () => {
+  if (!ctx) activerSon();
+  if (enregistreur && enregistreur.state === 'recording') { enregistreur.stop(); return; }
+  if (micro.className === 'attente') return;
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    dire('Micro indisponible : ouvre ARIA par son adresse https.'); return;
+  }
+  try {
+    flux = flux || await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+  } catch (e) { dire('Micro refusé : autorise-le dans les réglages de Safari.'); return; }
+  const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  enregistreur = new MediaRecorder(flux, type ? {mimeType: type} : undefined);
+  morceaux = [];
+  enregistreur.ondataavailable = e => { if (e.data.size) morceaux.push(e.data); };
+  enregistreur.onstop = async () => {
+    etatMicro('attente'); dire('Je transcris…');
+    try {
+      const r = await fetch('/ecoute', {method:'POST', credentials:'same-origin',
+                                        body: new Blob(morceaux, {type: enregistreur.mimeType})});
+      const j = await r.json();
+      if (j.erreur) dire(j.erreur);
+    } catch (e) { dire('Envoi impossible.'); }
+    etatMicro('');
+  };
+  enregistreur.start();
+  etatMicro('ecoute'); dire('Je t’écoute… touche 🎤 pour envoyer.');
+  setTimeout(() => { if (enregistreur.state === 'recording') enregistreur.stop(); }, 30000);
 };
 </script>
 </body></html>
