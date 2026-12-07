@@ -180,7 +180,7 @@ Proposées le 06/12/2026, par ordre d'intérêt :
    surveillé) envoyées sur ton iPhone via ntfy (application gratuite, sans compte).
 6. **Fenêtre « Veilles »** — dans PARAMÈTRES : pages surveillées (prix, changements), expéditeurs de mails
    suivis et rappels, réunis dans une seule fenêtre pour les voir, les modifier ou les supprimer.
-7. **Radio pirate dans Mana World** (idée d'ARIA, retenue par toi) — LuneTube joue de vraies webradios,
+7. **Radio pirate dans Mana World** (idée d'ARIA, retenue par toi) — FAIT (branche radio-pirate du jeu : « Radio Brume », 14 flashs, crépitement en boucle). Reste possible : message codé qui débloque un fragment d'Écho. LuneTube joue de vraies webradios,
    dont on ne contrôle pas le contenu : on intercale donc de courts flashs à nous entre les morceaux.
    - Flashs écrits dans le lore (ex. « Ici Radio Brume… »), lus par une voix Piper déjà installée,
      générés d'avance en fichiers audio : aucune connexion ni modèle pendant la partie.
