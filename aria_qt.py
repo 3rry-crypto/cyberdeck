@@ -820,6 +820,7 @@ class FenetreAria(QMainWindow):
     def __init__(self):
         super().__init__()
         self.pont = Pont()
+        self.mobile = None        # serveur du téléphone (aria_mobile), lancé avec le moteur
         self.fil_principal = threading.get_ident()
         self.file: queue.Queue = queue.Queue()
         self.passer_ecriture = threading.Event()
@@ -1087,8 +1088,11 @@ class FenetreAria(QMainWindow):
 
     def ecrire(self, contenu) -> None:
         largeur = self.colonnes() if not isinstance(contenu, (str, Text)) else None
-        self.discussion.append(f'<div style="white-space:pre-wrap">{vers_html(contenu, largeur)}</div>')
+        bloc = vers_html(contenu, largeur)
+        self.discussion.append(f'<div style="white-space:pre-wrap">{bloc}</div>')
         self.discussion.moveCursor(QTextCursor.End)
+        if self.mobile:
+            self.mobile.ligne(bloc)
 
     def _ouvrir_a_cote(self, attribut: str, dialogue: QDialog) -> None:
         """Ouvre une sous-fenêtre sans bloquer ARIA (remplace la précédente du même genre)."""
@@ -1204,16 +1208,26 @@ class FenetreAria(QMainWindow):
         if contenu is None:
             self.encours.hide()
             self.encours.clear()
+            if self.mobile:
+                self.mobile.en_cours(None)
             return
-        self.encours.setText(vers_html(contenu))
+        bloc = vers_html(contenu)
+        self.encours.setText(bloc)
         self.encours.show()
+        if self.mobile:
+            self.mobile.en_cours(bloc)
 
     def effacer(self) -> None:
         self.discussion.clear()
+        if self.mobile:
+            self.mobile.effacer()
 
     def activite(self, message: str) -> None:
         self.reflechit = bool(message)
-        self.ligne_activite.setText(vers_html(message) if message else "")
+        bloc = vers_html(message) if message else ""
+        self.ligne_activite.setText(bloc)
+        if self.mobile:
+            self.mobile.activite(bloc)
 
     def _etat_saisie(self, etat: str) -> None:
         self.saisie.setProperty("etat", etat)
@@ -1228,6 +1242,42 @@ class FenetreAria(QMainWindow):
     def demarrer_moteur(self) -> None:
         threading.Thread(target=self.boucle_moteur, daemon=True).start()
         self.rafraichir_capteurs()
+        self.demarrer_mobile()
+
+    # -- ARIA sur le téléphone (aria_mobile.py), même Wi-Fi --------------------
+    def demarrer_mobile(self) -> None:
+        reglages = self.moteur.config.get("mobile", {})
+        if not reglages.get("actif"):
+            return
+        try:
+            import aria_mobile
+            self.mobile = aria_mobile.ServeurMobile(
+                reglages, self.moteur.config["nom_ia"],
+                lambda texte: self.depuis_moteur(self.envoyer, texte))
+            self.mobile.demarrer()
+        except Exception as e:
+            self.mobile = None
+            self.ecrire(Text(f"Téléphone : serveur non lancé ({e})", style="red"))
+            return
+        import aria_voix
+        aria_voix.Parole.ecouteurs.append(self.mobile.audio)   # la voix est chargée plus tard, dans le moteur
+        # Après l'écran de démarrage (qui efface la discussion) ; « téléphone » le remontre ensuite.
+        QTimer.singleShot(6000, self.montrer_qr_mobile)
+
+    def montrer_qr_mobile(self) -> None:
+        if not self.mobile:
+            self.ecrire(Text("Téléphone : désactivé (config.json › mobile › actif).", style="yellow"))
+            return
+        # L'adresse contient le jeton : affichée ici seulement, jamais envoyée au téléphone.
+        png = self.mobile.qr_png()
+        bloc = (f'<div style="color:#7f97a5">📱 Téléphone (même Wi-Fi) : scanne ce code avec l\'appareil '
+                f'photo, puis « Partager › Sur l\'écran d\'accueil ».</div>')
+        if png:
+            import base64
+            bloc += f'<img src="data:image/png;base64,{base64.b64encode(png).decode()}">'
+        else:
+            bloc += f'<div>{html.escape(self.mobile.url())}</div>'
+        self.discussion.append(bloc)
 
     def boucle_moteur(self) -> None:
         try:
@@ -1267,6 +1317,10 @@ class FenetreAria(QMainWindow):
         QApplication.quit()
 
     def envoyer(self, texte: str, afficher: bool = True) -> None:
+        if aria_core.normaliser(texte) in ("telephone", "mon telephone", "qr code", "qr", "iphone", "mobile"):
+            self.montrer_qr_mobile()
+            self.saisie.setFocus()
+            return
         if afficher:
             self.ecrire(Text(""))
             self.ecrire(Text.assemble(("TOI › ", "bold yellow"), texte))

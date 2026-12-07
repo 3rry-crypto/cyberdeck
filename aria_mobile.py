@@ -1,0 +1,410 @@
+"""
+aria_mobile.py — ARIA sur le téléphone, ARIA restant sur le PC.
+
+Un petit serveur web (bibliothèque standard uniquement) lancé par aria_qt.py :
+le téléphone, sur le même Wi-Fi, ouvre une page qui montre le visage animé,
+la conversation, et joue la voix de Piper. On peut écrire à ARIA depuis le téléphone.
+
+Sécurité : ARIA a accès aux mails, à l'agenda et au PC. Tout passe donc par un
+jeton aléatoire (fichier ~/.local/share/cyberdeck/mobile_jeton, droits 0600) :
+l'adresse avec le jeton n'est montrée que dans la fenêtre d'ARIA (texte + QR code),
+le téléphone la garde ensuite dans un cookie. C'est du HTTP en clair : à n'utiliser
+que sur le Wi-Fi de la maison (ou un VPN), jamais ouvert sur internet.
+
+Réglages dans config.json :  "mobile": {"actif": true, "port": 8765}
+"""
+
+from __future__ import annotations
+
+import hmac
+import io
+import json
+import os
+import queue
+import secrets
+import socket
+import threading
+import time
+import wave
+from collections import OrderedDict, deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+DOSSIER = Path.home() / ".local" / "share" / "cyberdeck"
+FICHIER_JETON = DOSSIER / "mobile_jeton"
+DOSSIER_VISAGE = DOSSIER / "visage"
+IMAGES_VISAGE = {"bouche_0.png", "bouche_1.png", "bouche_2.png", "bouche_3.png", "cligne.png"}
+COOKIE = "aria_mobile"
+
+
+def lire_jeton() -> str:
+    """Jeton du téléphone : créé au premier lancement, lisible par toi seul."""
+    DOSSIER.mkdir(parents=True, exist_ok=True)
+    if FICHIER_JETON.exists():
+        jeton = FICHIER_JETON.read_text().strip()
+        if len(jeton) >= 32:
+            return jeton
+    jeton = secrets.token_urlsafe(32)
+    fd = os.open(FICHIER_JETON, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(jeton)
+    return jeton
+
+
+def adresse_locale() -> str:
+    """Adresse du PC sur le réseau de la maison (sans rien envoyer dehors)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.1.1", 9))   # UDP : aucun paquet n'est envoyé, on lit juste l'interface choisie
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def en_wav(donnees: bytes, frequence: int, canaux: int) -> bytes:
+    tampon = io.BytesIO()
+    with wave.open(tampon, "wb") as w:
+        w.setnchannels(canaux)
+        w.setsampwidth(2)
+        w.setframerate(frequence)
+        w.writeframes(donnees)
+    return tampon.getvalue()
+
+
+class ServeurMobile:
+    def __init__(self, reglages: dict, nom_ia: str, recevoir):
+        """recevoir(texte) : appelé quand le téléphone envoie un message."""
+        self.port = int(reglages.get("port", 8765))
+        self.nom_ia = nom_ia
+        self.recevoir = recevoir
+        self.jeton = lire_jeton()
+        self.hote = adresse_locale()
+        self._clients: list[queue.Queue] = []
+        self._verrou = threading.Lock()
+        self._historique: deque = deque(maxlen=150)
+        self._audios: OrderedDict[int, bytes] = OrderedDict()
+        self._num_audio = 0
+        self._etat = {"encours": None, "activite": ""}
+        self._serveur: ThreadingHTTPServer | None = None
+
+    # -- adresse à montrer dans la fenêtre d'ARIA ------------------------------
+    def url(self) -> str:
+        return f"http://{self.hote}:{self.port}/?t={self.jeton}"
+
+    def qr_png(self) -> bytes | None:
+        try:
+            import segno
+        except ImportError:
+            return None
+        tampon = io.BytesIO()
+        segno.make(self.url(), error="m").save(tampon, kind="png", scale=4, border=2,
+                                               dark="#000", light="#fff")
+        return tampon.getvalue()
+
+    # -- ce que dit ARIA (appelé depuis aria_qt / aria_voix) -------------------
+    def _diffuser(self, evenement: dict, garder: bool = False) -> None:
+        donnees = json.dumps(evenement, ensure_ascii=False)
+        with self._verrou:
+            if garder:
+                self._historique.append(donnees)
+            for q in list(self._clients):
+                try:
+                    q.put_nowait(donnees)
+                except queue.Full:
+                    pass
+
+    def ligne(self, html_ligne: str) -> None:
+        self._diffuser({"t": "ligne", "html": html_ligne}, garder=True)
+
+    def en_cours(self, html_ligne: str | None) -> None:
+        self._etat["encours"] = html_ligne
+        self._diffuser({"t": "encours", "html": html_ligne})
+
+    def activite(self, message: str) -> None:
+        self._etat["activite"] = message
+        self._diffuser({"t": "activite", "texte": message})
+
+    def effacer(self) -> None:
+        with self._verrou:
+            self._historique.clear()
+        self._diffuser({"t": "effacer"})
+
+    def audio(self, donnees: bytes, frequence: int, canaux: int, generation: int) -> None:
+        """Un morceau de voix de Piper : le téléphone le joue s'il est connecté."""
+        if not self._clients:
+            return
+        with self._verrou:
+            self._num_audio += 1
+            num = self._num_audio
+            self._audios[num] = en_wav(donnees, frequence, canaux)
+            while len(self._audios) > 40:
+                self._audios.popitem(last=False)
+        self._diffuser({"t": "audio", "id": num, "gen": generation})
+
+    # -- serveur ---------------------------------------------------------------
+    def demarrer(self) -> None:
+        mobile = self
+
+        class Gestion(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _cookie_ok(self) -> bool:
+                for morceau in self.headers.get("Cookie", "").split(";"):
+                    nom, _, valeur = morceau.strip().partition("=")
+                    if nom == COOKIE and hmac.compare_digest(valeur, mobile.jeton):
+                        return True
+                return False
+
+            def _repondre(self, code: int, corps: bytes, type_: str, entetes: dict | None = None):
+                self.send_response(code)
+                self.send_header("Content-Type", type_)
+                self.send_header("Content-Length", str(len(corps)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                for k, v in (entetes or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(corps)
+
+            def _refus(self):
+                self._repondre(403, "Accès refusé : scanne le QR code affiché par ARIA.".encode(),
+                               "text/plain; charset=utf-8")
+
+            def do_GET(self):
+                url = urlparse(self.path)
+                if url.path == "/":
+                    t = parse_qs(url.query).get("t", [""])[0]
+                    if t and hmac.compare_digest(t, mobile.jeton):
+                        # Le jeton passe dans un cookie et disparaît de l'adresse.
+                        self._repondre(303, b"", "text/plain", {
+                            "Location": "/",
+                            "Set-Cookie": f"{COOKIE}={mobile.jeton}; Path=/; HttpOnly; SameSite=Strict; "
+                                          "Max-Age=31536000"})
+                        return
+                    if not self._cookie_ok():
+                        return self._refus()
+                    page = PAGE.replace("__NOM__", json.dumps(mobile.nom_ia)).encode()
+                    return self._repondre(200, page, "text/html; charset=utf-8")
+                if not self._cookie_ok():
+                    return self._refus()
+                if url.path.startswith("/visage/"):
+                    nom = url.path[len("/visage/"):]
+                    fichier = DOSSIER_VISAGE / nom
+                    if nom in IMAGES_VISAGE and fichier.is_file():
+                        return self._repondre(200, fichier.read_bytes(), "image/png")
+                    return self._repondre(404, b"", "text/plain")
+                if url.path.startswith("/audio/"):
+                    try:
+                        num = int(url.path[len("/audio/"):].removesuffix(".wav"))
+                    except ValueError:
+                        num = -1
+                    donnees = mobile._audios.get(num)
+                    if donnees is None:
+                        return self._repondre(404, b"", "text/plain")
+                    return self._repondre(200, donnees, "audio/wav")
+                if url.path == "/evenements":
+                    return self._flux()
+                self._repondre(404, b"", "text/plain")
+
+            def do_POST(self):
+                if urlparse(self.path).path != "/dire" or not self._cookie_ok():
+                    return self._refus()
+                taille = min(int(self.headers.get("Content-Length", 0) or 0), 4000)
+                try:
+                    texte = json.loads(self.rfile.read(taille) or b"{}").get("texte", "")
+                except (ValueError, AttributeError):
+                    texte = ""
+                texte = str(texte).strip()[:2000]
+                if texte:
+                    mobile.recevoir(texte)
+                self._repondre(204, b"", "text/plain")
+
+            def _flux(self):
+                q: queue.Queue = queue.Queue(maxsize=500)
+                with mobile._verrou:
+                    passe = list(mobile._historique)
+                    mobile._clients.append(q)
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "keep-alive")
+                    self.end_headers()
+                    debut = [json.dumps({"t": "effacer"})] + passe + [
+                        json.dumps({"t": "encours", "html": mobile._etat["encours"]}),
+                        json.dumps({"t": "activite", "texte": mobile._etat["activite"]})]
+                    for d in debut:
+                        self.wfile.write(f"data: {d}\n\n".encode())
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            d = q.get(timeout=15)
+                            self.wfile.write(f"data: {d}\n\n".encode())
+                        except queue.Empty:
+                            self.wfile.write(b": ping\n\n")   # garde la connexion ouverte
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    with mobile._verrou:
+                        if q in mobile._clients:
+                            mobile._clients.remove(q)
+                    self.close_connection = True
+
+        ThreadingHTTPServer.daemon_threads = True
+        self._serveur = ThreadingHTTPServer(("0.0.0.0", self.port), Gestion)
+        threading.Thread(target=self._serveur.serve_forever, daemon=True).start()
+
+    def arreter(self) -> None:
+        if self._serveur:
+            self._serveur.shutdown()
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#05080d">
+<title>ARIA</title>
+<style>
+  :root { --cyan:#3ee6ff; --fond:#05080d; --texte:#d7e3ea; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--fond); color:var(--texte);
+    font:15px/1.4 -apple-system, "SF Mono", Menlo, monospace; }
+  body { display:flex; flex-direction:column; height:100dvh;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  #haut { position:relative; flex:0 0 auto; display:flex; justify-content:center; padding:8px 0 4px; }
+  #visage { width:min(62vw, 34vh); aspect-ratio:1; border-radius:50%; overflow:hidden;
+    box-shadow:0 0 24px rgba(62,230,255,.35); background:#000; position:relative; }
+  #visage img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; visibility:hidden; }
+  #visage img.on { visibility:visible; }
+  #son { position:absolute; right:10px; top:10px; background:#10202a; color:var(--cyan);
+    border:1px solid var(--cyan); border-radius:16px; padding:6px 10px; font:inherit; }
+  #activite { text-align:center; color:#7f97a5; min-height:1.4em; font-size:13px; }
+  #discussion { flex:1 1 auto; overflow-y:auto; padding:6px 12px; -webkit-overflow-scrolling:touch; }
+  #discussion div { white-space:pre-wrap; word-wrap:break-word; margin:2px 0; }
+  #encours { color:var(--cyan); }
+  form { flex:0 0 auto; display:flex; gap:6px; padding:8px; border-top:1px solid #12303c; }
+  #saisie { flex:1; background:#0b141b; color:var(--texte); border:1px solid #1d4352; border-radius:18px;
+    padding:9px 14px; font:16px -apple-system, sans-serif; }
+  button[type=submit] { background:var(--cyan); color:#001; border:0; border-radius:18px; padding:0 16px;
+    font-weight:bold; }
+  a { color:var(--cyan); }
+</style></head>
+<body>
+<div id="haut">
+  <div id="visage">
+    <img id="b0" class="on" src="/visage/bouche_0.png" alt="">
+    <img id="b1" src="/visage/bouche_1.png" alt="">
+    <img id="b2" src="/visage/bouche_2.png" alt="">
+    <img id="b3" src="/visage/bouche_3.png" alt="">
+    <img id="cl" src="/visage/cligne.png" alt="">
+  </div>
+  <button id="son">🔇 Son</button>
+</div>
+<div id="activite"></div>
+<div id="discussion"><div id="encours"></div></div>
+<form id="f"><input id="saisie" autocomplete="off" placeholder="Parle à ARIA…">
+<button type="submit">➤</button></form>
+<script>
+const NOM = __NOM__;
+document.title = NOM;
+const disc = document.getElementById('discussion'), encours = document.getElementById('encours');
+const imgs = ['b0','b1','b2','b3'].map(id => document.getElementById(id));
+const cligne = document.getElementById('cl'), btnSon = document.getElementById('son');
+let ctx = null, analyseur = null, prochain = 0, genCourante = -1, sources = [];
+
+function enBas() { disc.scrollTop = disc.scrollHeight; }
+function ajouter(html) {
+  const d = document.createElement('div'); d.innerHTML = html;
+  disc.insertBefore(d, encours); enBas();
+}
+
+// --- le son : sur iPhone il faut un premier toucher pour l'autoriser ---------
+function activerSon() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    analyseur = ctx.createAnalyser(); analyseur.fftSize = 512;
+    analyseur.connect(ctx.destination);
+  }
+  ctx.resume();
+  const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();   // débloque iOS
+  s.buffer = b; s.connect(ctx.destination); s.start(0);
+  btnSon.textContent = '🔊'; btnSon.style.opacity = .5;
+}
+btnSon.onclick = activerSon;
+
+async function jouer(id, gen) {
+  if (!ctx) return;
+  if (gen !== genCourante) {          // « tais-toi » sur le PC : on coupe ce qui reste
+    if (genCourante !== -1 && gen > genCourante) { sources.forEach(s => { try { s.stop(); } catch(e){} }); sources = []; prochain = 0; }
+    genCourante = gen;
+  }
+  try {
+    const r = await fetch('/audio/' + id + '.wav', {credentials:'same-origin'});
+    if (!r.ok) return;
+    const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+    const s = ctx.createBufferSource(); s.buffer = buf; s.connect(analyseur);
+    const debut = Math.max(ctx.currentTime + 0.05, prochain);
+    s.start(debut); prochain = debut + buf.duration;
+    sources.push(s); s.onended = () => { sources = sources.filter(x => x !== s); };
+  } catch (e) {}
+}
+
+// --- la bouche suit le volume, comme sur le PC -------------------------------
+const donnees = new Uint8Array(512);
+function niveau() {
+  if (!analyseur) return 0;
+  analyseur.getByteTimeDomainData(donnees);
+  let somme = 0; for (const v of donnees) { const x = (v - 128) / 128; somme += x * x; }
+  return Math.min(1, Math.sqrt(somme / donnees.length) * 3.2);
+}
+let clignement = 0, prochainCligne = performance.now() + 3000;
+function image() {
+  const n = niveau(), t = performance.now();
+  const b = n < 0.06 ? 0 : n < 0.2 ? 1 : n < 0.42 ? 2 : 3;
+  if (t > prochainCligne) { clignement = t + 140; prochainCligne = t + 2500 + Math.random() * 4000; }
+  const cl = t < clignement && b === 0;
+  imgs.forEach((im, i) => im.classList.toggle('on', !cl && i === b));
+  cligne.classList.toggle('on', cl);
+  requestAnimationFrame(image);
+}
+requestAnimationFrame(image);
+
+// --- ce que dit ARIA ----------------------------------------------------------
+function connecter() {
+  const es = new EventSource('/evenements');
+  es.onmessage = m => {
+    const e = JSON.parse(m.data);
+    if (e.t === 'ligne') ajouter(e.html);
+    else if (e.t === 'encours') { encours.innerHTML = e.html ? NOM + ' › ' + e.html : ''; enBas(); }
+    else if (e.t === 'activite') document.getElementById('activite').innerHTML = e.texte || '';
+    else if (e.t === 'effacer') { [...disc.children].forEach(c => { if (c !== encours) c.remove(); }); }
+    else if (e.t === 'audio') jouer(e.id, e.gen);
+  };
+  es.onerror = () => { es.close(); setTimeout(connecter, 3000); };
+}
+connecter();
+
+document.getElementById('f').onsubmit = ev => {
+  ev.preventDefault();
+  if (!ctx) activerSon();
+  const champ = document.getElementById('saisie'), texte = champ.value.trim();
+  if (!texte) return;
+  champ.value = '';
+  fetch('/dire', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+                  body: JSON.stringify({texte})});
+};
+</script>
+</body></html>
+"""

@@ -118,6 +118,9 @@ class DecoupeurPhrases:
 # --------------------------------------------------------------------------
 
 class Parole:
+    # Autres endroits où jouer la voix (le téléphone, aria_mobile) : f(octets_int16, frequence, canaux, generation)
+    ecouteurs: list = []
+
     def __init__(self, reglages: dict):
         self.nom_voix = reglages.get("voix_piper", "fr_FR-siwis-medium")
         self.vitesse = reglages.get("vitesse_parole", 1.0)   # 1.2 = plus lent, 0.8 = plus rapide
@@ -237,6 +240,11 @@ class Parole:
                      "-r", str(morceau.sample_rate), "-c", str(morceau.sample_channels)],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self._noter_enveloppe(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels)
+            for ecouteur in self.ecouteurs:   # ex. le téléphone (aria_mobile)
+                try:
+                    ecouteur(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels, generation)
+                except Exception:
+                    pass
             try:
                 self._processus.stdin.write(morceau.audio_int16_bytes)
                 self._processus.stdin.flush()

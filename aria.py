@@ -423,7 +423,9 @@ class Aria:
               "offres indeed"], self.cmd_offres_emploi),
             (["corbeille", "jette les mails", "jette ces mails", "jette tous les mails", "supprime les mails",
               "supprime ces mails", "supprime mes mails", "supprime tous les mails", "efface les mails",
-              "efface ces mails", "efface mes mails", "efface tous les mails", "comme lu", "comme lus",
+              "efface ces mails", "efface mes mails", "efface tous les mails", "supprime les tous",
+              "supprime les toutes", "efface les tous", "jette les tous", "supprime les mails non lus",
+              "supprime tous les mails non lus", "comme lu", "comme lus",
               "marque lu", "marque lus", "marquer lu", "marquer lus", "marque les lus", "en lu"], self.cmd_ranger),
             (["desabonne moi", "desabonner", "desabonnement", "desinscris moi", "me desinscrire",
               "me desabonner"], self.cmd_desabonner),
@@ -1659,7 +1661,21 @@ class Aria:
                       "mail", "mails", "e", "message", "messages", "tous", "tout", "toutes", "ceux", "celui", "ces",
                       "mes", "comme", "lu", "lus", "marque", "marquer", "marques", "corbeille", "jette", "supprime",
                       "efface", "moi", "stp", "s", "il", "te", "plait", "aria", "ma", "boite", "et", "numero", "n",
-                      "autres", "reste", "puis", "aussi", "ensuite", "enfin", "y"}
+                      "autres", "reste", "puis", "aussi", "ensuite", "enfin", "y", "non", "nouveaux",
+                      "nouveau", "liste", "cette", "cet", "ce", "ici", "affiches", "affiche"}
+
+    @staticmethod
+    def _numeros_ranger(phrase: str) -> str:
+        """« de 1 à17 » -> « 1 2 3 … 17 » ; « le3 » -> « le 3 »."""
+        phrase = re.sub(r"(?<=\d)(?=[a-z])|(?<=[a-z])(?=\d)", " ", phrase)
+        phrase = re.sub(r"\bnon lus?\b", "", phrase)   # « les mails non lus » : pas une 2e action « lu »
+
+        def plage(m):
+            a, b = int(m.group(1)), int(m.group(2))
+            if a > b or b - a > 300:
+                return m.group(0)
+            return " ".join(str(n) for n in range(a, b + 1))
+        return re.sub(r"\b(\d+) (?:a|au|jusqu a|jusqu au) (?:n )?(\d+)\b", plage, phrase)
 
     def _etapes_ranger(self, mots: list[str]) -> list[dict]:
         """Découpe une phrase en étapes : « marque comme lus le 1 2 efface le 5 6 et marque comme lus les autres »
@@ -1726,6 +1742,15 @@ class Aria:
             if not choisis:
                 return (f"Je ne trouve pas « {' '.join(e['noms'])} » dans la liste des expéditeurs. "
                         "Dis « mes expéditeurs », puis donne son numéro.")
+        elif e["tout"] and e["action"] == "corbeille" and liste == "mails" and self.derniers_mails:
+            # « supprime-les tous » juste après « mes mails » : toute la liste affichée (je demande avant)
+            cibles = {}
+            for m in self.derniers_mails:
+                if m.get("adresse"):
+                    cibles.setdefault(m["compte"], {})[m["uid"]] = m["adresse"].lower()
+            return {"cibles": cibles,
+                    "quoi": f"(les {len(self.derniers_mails)} mails de la liste « mes mails », du 1 au "
+                            f"{len(self.derniers_mails)})"}
         elif e["reste"] or e["tout"]:
             if e["action"] == "corbeille":
                 return ("Je ne mets jamais toute une boîte à la corbeille. Dis « mes expéditeurs », "
@@ -1746,7 +1771,7 @@ class Aria:
         if not aria_mail.charger_comptes():
             self.voix.parler("Je n'ai encore aucune boîte mail. Dis « configure mes mails » pour en ajouter une.")
             return
-        etapes = self._etapes_ranger(phrase.split())
+        etapes = self._etapes_ranger(self._numeros_ranger(phrase).split())
         if not etapes:
             self.voix.parler("Je n'ai pas compris quoi faire : dis « corbeille 3 » ou « marque comme lus le 3 ».")
             return
