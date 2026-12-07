@@ -71,10 +71,18 @@ def fautes_permises(mot: str) -> int:
     return 0 if len(mot) < 4 or mot.isdigit() else 1 if len(mot) <= 7 else 2
 
 
+# Mots courants à ne jamais « corriger », même sans dictionnaire français installé : ils sont à une
+# lettre d'un mot de commande (« rappelle » → « appelle » faisait renommer l'utilisateur).
+JAMAIS_CORRIGES = {
+    "rappelle", "rappelles", "rappeler", "rappel", "rappels", "rappele", "rapelle", "souviens", "souvenir",
+    "suggestions", "suggestion", "sugestions", "sugestion", "idees", "conseils", "pourrais", "pourrait",
+}
+
+
 def corriger(phrase: str, vocabulaire: Iterable[str]) -> tuple[str, list[tuple[str, str]]]:
     """phrase déjà normalisée (minuscules, sans accents) -> (phrase corrigée, [(mot tapé, mot compris)])."""
     connus = {v for v in vocabulaire if v}
-    francais = dictionnaire()
+    francais = dictionnaire() | JAMAIS_CORRIGES
     mots, changements = phrase.split(), []
     for i, mot in enumerate(mots):
         maxi = fautes_permises(mot)

@@ -2364,9 +2364,9 @@ class Aria:
         else:
             sujet = aria_document.extraire_sujet(original)
             # « résume tes suggestions dans un md », « fais un bilan en md » (sans sujet) = compte rendu
-            if contient(phrase, self.MOTS_DOC_RESUME) or (
+            if session and (contient(phrase, self.MOTS_DOC_RESUME) or (
                     not sujet and re.search(r"\b(resum|recap|bilan|compte rendu|synthese|tes sugg?estions|tes idees)",
-                                            phrase)):
+                                            phrase))):
                 if not session:
                     self.voix.parler("On n'a pas encore discuté dans cette session : rien à résumer.")
                     return
@@ -2374,6 +2374,13 @@ class Aria:
                 echanges = aria_document.conversation(session)
                 consigne = aria_document.consigne_resume(echanges, utilisateur, self.faits_document(echanges))
             else:
+                if not sujet and re.search(r"\b(tes sugg?estions|tes idees)\b", phrase):
+                    # rien à résumer dans cette session : on lui demande ses idées, pas un compte rendu
+                    sujet = "suggestions pour Mana World" if re.search(r"\b(jeu|mana)", phrase) else ""
+                if not sujet and (contient(phrase, self.MOTS_DOC_RESUME)
+                                  or re.search(r"\b(resum|recap|bilan|compte rendu|synthese)", phrase)):
+                    self.voix.parler("On n'a pas encore discuté dans cette session : rien à résumer.")
+                    return
                 if not sujet:
                     self.voix.parler("Sur quel sujet ? Par exemple : « fais-moi un md sur les quartiers de "
                                      "Mana World », « mets ta réponse dans un md » ou « résume notre discussion "
@@ -3876,11 +3883,22 @@ class Aria:
         n = datetime.now()
         self.voix.parler(f"Nous sommes le {jours[n.weekday()]} {n.day} {mois[n.month - 1]} {n.year}.")
 
+    PAS_UN_NOM = {"tes", "mes", "les", "des", "ses", "nos", "vos", "leur", "leurs", "moi", "toi", "lui", "le",
+                  "la", "un", "une", "ce", "ca", "cela", "pas", "plus", "tout", "tous", "quand", "comment",
+                  "pourquoi", "si", "et", "ou", "donc", "alors", "encore", "aussi", "demain", "ce soir"}
+
     def cmd_nom(self, phrase: str) -> None:
         # « Je m'appelle Léo », « appelle-moi Léo », « mon nom est Léo »
         trouve = re.search(r"(?:je m['’ ]?appelle|appelle[- ]moi|mon nom est)\s+([^\s,.;!?]+)",
                            self.derniere_entree, re.IGNORECASE)
         nom = trouve.group(1) if trouve else ""
+        # « appelle-moi tes suggestions… » n'est pas un nom : un mot courant ne devient jamais ton nom
+        if nom and normaliser(nom) in self.PAS_UN_NOM:
+            self.repondre_inconnu(phrase, self.derniere_entree)
+            return
+        # « mon nom est j3rry, prononcé Djéri » : la prononciation dans la même phrase
+        prononce = re.search(r"\bprononc[ée]+e?s?\s+(?:comme\s+)?[«\"]?\s*([^\s,.;!?»\"]+)",
+                             self.derniere_entree, re.IGNORECASE)
         if not nom:
             try:
                 nom = console.input("[bold yellow]TOI ›[/] [dim](ton nom)[/] ").strip()
@@ -3895,6 +3913,12 @@ class Aria:
             sauver_memoire(self.memoire)
             self.appliquer_prononciation()
             self.voix.parler("Entendu. Je t'appellerai désormais {utilisateur}.")
+        if prononce:
+            self.memoire["prononciation"] = prononce.group(1)
+            sauver_memoire(self.memoire)
+            self.appliquer_prononciation()
+            self.voix.parler(f"Et je le prononce comme ça : {nom}.", brut=True)
+            return
         # Une longue phrase contient sûrement autre chose : le modèle s'en occupe
         if len(phrase.split()) > 6:
             self.repondre_inconnu(phrase, self.derniere_entree)

@@ -46,8 +46,19 @@ SUJET = re.compile(
     r"|au niveau d(?:e |u |es |')|concernant|côté|cote)\s*(.+)$", re.I)
 
 
+# « un md avec tes suggestions pour le jeu » : le sujet, ce sont des idées POUR quelque chose
+SUGGESTIONS = re.compile(r"\b(?:tes|des|quelques|vos)\s+(suggestions?|sugestions?|idées|idees|conseils|pistes)"
+                         r"\s+(?:pour|sur|concernant|à propos de|a propos de)\s+(.+)$", re.I)
+
+
 def extraire_sujet(phrase: str) -> str:
-    """« fais-moi un md sur X », « le md au niveau du gameplay » → X ; "" s'il n'y a pas de sujet."""
+    """« fais-moi un md sur X », « le md au niveau du gameplay » → X ; "" s'il n'y a pas de sujet.
+    « un md avec tes suggestions pour le jeu » → « suggestions pour le jeu »."""
+    s = SUGGESTIONS.search(phrase)
+    if s:
+        mot = "suggestions" if s.group(1).lower().startswith(("sug", "sugg")) else s.group(1).lower()
+        cible = re.sub(r"\s+(dans|en) (un |le )?(fichier )?(md|markdown)\b.*$", "", s.group(2), flags=re.I)
+        return f"{mot} pour {cible.strip(' .?!»«\"')}"
     m = SUJET.search(phrase)
     if not m:
         return ""
