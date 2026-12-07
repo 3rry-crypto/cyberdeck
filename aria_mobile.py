@@ -64,6 +64,24 @@ def adresse_locale() -> str:
         s.close()
 
 
+def adresse_tailscale() -> tuple[str | None, str | None]:
+    """(nom HTTPS du PC sur Tailscale ou None, adresse 100.x ou None). Rien si Tailscale est absent."""
+    import shutil
+    import subprocess
+    if not shutil.which("tailscale"):
+        return None, None
+    try:
+        sortie = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=4)
+        etat = json.loads(sortie.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+    if etat.get("BackendState") != "Running":
+        return None, None
+    certificats = etat.get("CertDomains") or []
+    ips = [ip for ip in (etat.get("Self") or {}).get("TailscaleIPs", []) if "." in ip]
+    return (certificats[0] if certificats else None), (ips[0] if ips else None)
+
+
 def en_wav(donnees: bytes, frequence: int, canaux: int) -> bytes:
     tampon = io.BytesIO()
     with wave.open(tampon, "wb") as w:
@@ -92,6 +110,13 @@ class ServeurMobile:
 
     # -- adresse à montrer dans la fenêtre d'ARIA ------------------------------
     def url(self) -> str:
+        """Partout via Tailscale si possible : HTTPS (« sudo tailscale serve --bg 8765 », le micro marche),
+        sinon l'adresse 100.x de Tailscale ; à défaut, le Wi-Fi de la maison."""
+        nom_https, ip_tailscale = adresse_tailscale()
+        if nom_https:
+            return f"https://{nom_https}/?t={self.jeton}"
+        if ip_tailscale:
+            return f"http://{ip_tailscale}:{self.port}/?t={self.jeton}"
         return f"http://{self.hote}:{self.port}/?t={self.jeton}"
 
     def qr_png(self) -> bytes | None:
