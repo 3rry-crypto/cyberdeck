@@ -486,15 +486,22 @@ def tous_les_non_lus(comptes: list[dict] | None = None) -> tuple[list[dict], dic
     verrou = threading.Lock()
 
     def un(compte):
-        try:
-            total, recents, liste = non_lus(compte)
-            with verrou:
-                totaux[compte["nom"]] = total
-                semaine[compte["nom"]] = recents
-                mails.extend(liste)
-        except (ErreurMail, socket.timeout, OSError) as e:
-            with verrou:
-                erreurs.append(str(e))
+        for essai in (1, 2):                   # Gmail met parfois plus de 20 s à répondre : un 2e essai
+            try:
+                total, recents, liste = non_lus(compte)
+                with verrou:
+                    totaux[compte["nom"]] = total
+                    semaine[compte["nom"]] = recents
+                    mails.extend(liste)
+                return
+            except (socket.timeout, TimeoutError) as e:
+                if essai == 2:
+                    with verrou:
+                        erreurs.append(f"{compte['nom']} : ne répond pas à temps ({e})")
+            except (ErreurMail, OSError) as e:
+                with verrou:
+                    erreurs.append(str(e))
+                return
 
     fils = [threading.Thread(target=un, args=(c,), daemon=True) for c in comptes if c.get("actif", True)]
     for f in fils:
