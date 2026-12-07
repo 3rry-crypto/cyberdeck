@@ -29,6 +29,7 @@ import signal
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -55,7 +56,7 @@ import aria_etat
 import aria_mail
 
 DOSSIER_VISAGE = Path.home() / ".local" / "share" / "cyberdeck" / "visage"
-TEXTE, CAPTEURS, SAUVER = "texte", "capteurs", "sauver"
+TEXTE, CAPTEURS, SAUVER, BRIEFING = "texte", "capteurs", "sauver", "briefing"
 
 FOND = "#070b12"
 CYAN, MAGENTA, JAUNE, VERT, ROUGE = "#3ee6ff", "#c792ea", "#ffcb6b", "#7fe07f", "#ff5370"
@@ -1255,6 +1256,7 @@ class FenetreAria(QMainWindow):
                 reglages, self.moteur.config["nom_ia"],
                 lambda texte: self.depuis_moteur(self.envoyer, texte),
                 self._transcrire_mobile)
+            self.mobile.au_connexion = self._telephone_ouvert
             self.mobile.demarrer()
         except Exception as e:
             self.mobile = None
@@ -1264,6 +1266,16 @@ class FenetreAria(QMainWindow):
         aria_voix.Parole.ecouteurs.append(self.mobile.audio)   # la voix est chargée plus tard, dans le moteur
         # Après l'écran de démarrage (qui efface la discussion) ; « téléphone » le remontre ensuite.
         QTimer.singleShot(6000, self.montrer_qr_mobile)
+
+    def _telephone_ouvert(self) -> None:
+        """Le téléphone ouvre la page : au premier contact du matin, ARIA y dit le point du jour
+        (mêmes règles qu'au démarrage : config briefing › auto et heure_matin, une fois par jour)."""
+        reglages = self.moteur.config.get("briefing", {})
+        maintenant = datetime.now()
+        if (reglages.get("auto", True) and maintenant.hour >= reglages.get("heure_matin", 5)
+                and self.moteur.memoire.get("briefing_du") != maintenant.date().isoformat()):
+            time.sleep(1.5)   # le temps que la page s'affiche
+            self.file.put((BRIEFING, None))
 
     def _transcrire_mobile(self, pcm: bytes) -> str | None:
         """Le micro du téléphone passe par le même Whisper que le micro du PC."""
@@ -1296,6 +1308,10 @@ class FenetreAria(QMainWindow):
                 genre, contenu = self.file.get()
                 if genre == SAUVER:
                     self.sauver_memoire()
+                    continue
+                if genre == BRIEFING:   # le téléphone vient de s'ouvrir : le point du matin, s'il n'est pas fait
+                    self.moteur.briefing()
+                    dernier_message = time.time()
                     continue
                 if genre == CAPTEURS:
                     self.moteur.verifier_alertes(contenu)

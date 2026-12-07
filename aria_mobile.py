@@ -98,6 +98,7 @@ class ServeurMobile:
         transcrire(pcm_int16_16khz) -> texte : la reconnaissance vocale du PC (Whisper), ou None."""
         self.transcrire = transcrire
         self._verrou_micro = threading.Lock()
+        self.au_connexion = None   # appelé (dans un fil) à chaque ouverture de la page sur le téléphone
         self.port = int(reglages.get("port", 8765))
         self.nom_ia = nom_ia
         self.recevoir = recevoir
@@ -299,6 +300,8 @@ class ServeurMobile:
                 with mobile._verrou:
                     passe = list(mobile._historique)
                     mobile._clients.append(q)
+                if mobile.au_connexion:   # ex. le point du matin quand le téléphone s'ouvre
+                    threading.Thread(target=mobile.au_connexion, daemon=True).start()
                 try:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -358,6 +361,7 @@ PAGE = r"""<!DOCTYPE html>
   #visage img.on { visibility:visible; }
   #son { position:absolute; right:10px; top:10px; background:#10202a; color:var(--cyan);
     border:1px solid var(--cyan); border-radius:16px; padding:6px 10px; font:inherit; }
+  #son.attend { background:var(--cyan); color:#001; animation:pulse 1.2s infinite; }
   #activite { text-align:center; color:#7f97a5; min-height:1.4em; font-size:13px; }
   #discussion { flex:1 1 auto; overflow-y:auto; padding:6px 12px; -webkit-overflow-scrolling:touch; }
   #discussion div { white-space:pre-wrap; word-wrap:break-word; margin:2px 0; }
@@ -414,12 +418,20 @@ function activerSon() {
   ctx.resume();
   const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();   // débloque iOS
   s.buffer = b; s.connect(ctx.destination); s.start(0);
-  btnSon.textContent = '🔊'; btnSon.style.opacity = .5;
+  btnSon.textContent = '🔊'; btnSon.style.opacity = .5; btnSon.classList.remove('attend');
+  const enAttente = enAttenteSon.splice(0);   // ce qu'ARIA a dit avant le premier toucher (le point du matin)
+  enAttente.forEach(([id, gen]) => jouer(id, gen));
 }
 btnSon.onclick = activerSon;
+const enAttenteSon = [];
 
 async function jouer(id, gen) {
-  if (!ctx) return;
+  if (!ctx) {                          // iPhone : le son attend un premier toucher
+    enAttenteSon.push([id, gen]);
+    if (enAttenteSon.length > 30) enAttenteSon.shift();
+    btnSon.textContent = '🔇 Touche pour écouter'; btnSon.classList.add('attend');
+    return;
+  }
   if (gen !== genCourante) {          // « tais-toi » sur le PC : on coupe ce qui reste
     if (genCourante !== -1 && gen > genCourante) { sources.forEach(s => { try { s.stop(); } catch(e){} }); sources = []; prochain = 0; }
     genCourante = gen;
