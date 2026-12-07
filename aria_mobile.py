@@ -250,8 +250,25 @@ class ServeurMobile:
                         return self._refus()
                     page = PAGE.replace("__NOM__", json.dumps(mobile.nom_ia)).encode()
                     return self._repondre(200, page, "text/html; charset=utf-8")
+                # Fichiers techniques sans rien de personnel : servis sans cookie
+                # (le navigateur les relit parfois tout seul, hors de la page).
+                if url.path == "/sw.js":
+                    return self._repondre(200, SERVICE_WORKER.encode(), "text/javascript; charset=utf-8",
+                                          {"Service-Worker-Allowed": "/"})
+                if url.path == "/manifest.webmanifest":
+                    manifeste = {"name": mobile.nom_ia, "short_name": mobile.nom_ia, "start_url": "/",
+                                 "display": "standalone", "background_color": "#05080d", "theme_color": "#05080d",
+                                 "icons": [{"src": "/visage/bouche_0.png", "sizes": "512x512", "type": "image/png"}]}
+                    return self._repondre(200, json.dumps(manifeste).encode(), "application/manifest+json")
                 if not self._cookie_ok():
                     return self._refus()
+                if url.path == "/push/cle":
+                    try:
+                        import aria_push
+                        cle = aria_push.cle_publique()
+                    except Exception:
+                        cle = ""
+                    return self._repondre(200, json.dumps({"cle": cle}).encode(), "application/json")
                 if url.path.startswith("/visage/"):
                     nom = url.path[len("/visage/"):]
                     fichier = DOSSIER_VISAGE / nom
@@ -276,6 +293,17 @@ class ServeurMobile:
                     return self._refus()
                 if urlparse(self.path).path == "/ecoute":
                     return self._ecoute()
+                if urlparse(self.path).path == "/push/abonnement":
+                    taille = min(int(self.headers.get("Content-Length", 0) or 0), 4000)
+                    try:
+                        import aria_push
+                        ok = aria_push.abonner(json.loads(self.rfile.read(taille) or b"{}"))
+                        if ok:
+                            aria_push.envoyer(mobile.nom_ia, "Les notifications sont activées. "
+                                              "Je te préviendrai ici même page fermée.")
+                    except Exception:
+                        ok = False
+                    return self._repondre(200 if ok else 400, json.dumps({"ok": ok}).encode(), "application/json")
                 if urlparse(self.path).path != "/dire":
                     return self._refus()
                 taille = min(int(self.headers.get("Content-Length", 0) or 0), 4000)
@@ -343,9 +371,28 @@ class ServeurMobile:
             self._serveur.shutdown()
 
 
+SERVICE_WORKER = r"""
+// Notifications d'ARIA, même page fermée (Web Push).
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = {texte: e.data ? e.data.text() : ''}; }
+  e.waitUntil(self.registration.showNotification(d.titre || 'ARIA',
+    {body: d.texte || '', icon: '/visage/bouche_0.png', tag: 'aria-' + Date.now()}));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({type: 'window'}).then(fenetres => {
+    for (const f of fenetres) if ('focus' in f) return f.focus();
+    return clients.openWindow('/');
+  }));
+});
+"""
+
 PAGE = r"""<!DOCTYPE html>
 <html lang="fr"><head>
 <meta charset="utf-8">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/visage/bouche_0.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -366,6 +413,9 @@ PAGE = r"""<!DOCTYPE html>
   #visage img.on { visibility:visible; }
   #son { position:absolute; right:10px; top:10px; background:#10202a; color:var(--cyan);
     border:1px solid var(--cyan); border-radius:16px; padding:6px 10px; font:inherit; }
+  #cloche { position:absolute; left:10px; top:10px; background:#10202a; color:var(--cyan);
+    border:1px solid var(--cyan); border-radius:16px; padding:6px 10px; font:inherit; }
+  #cloche.actif { opacity:.45; }
   #son.attend { background:var(--cyan); color:#001; animation:pulse 1.2s infinite; }
   #activite { text-align:center; color:#7f97a5; min-height:1.4em; font-size:13px; }
   #discussion { flex:1 1 auto; overflow-y:auto; padding:6px 12px; -webkit-overflow-scrolling:touch; }
@@ -393,6 +443,7 @@ PAGE = r"""<!DOCTYPE html>
     <img id="cl" src="/visage/cligne.png" alt="">
   </div>
   <button id="son">🔇 Son</button>
+  <button id="cloche" title="Notifications">🔔</button>
 </div>
 <div id="activite"></div>
 <div id="discussion"><div id="encours"></div></div>
@@ -498,6 +549,41 @@ document.getElementById('f').onsubmit = ev => {
   champ.value = '';
   fetch('/dire', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
                   body: JSON.stringify({texte})});
+};
+
+// --- notifications, même page fermée (iPhone : depuis l'icône d'écran d'accueil) ---
+const cloche = document.getElementById('cloche');
+let inscription = null;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then(r => {
+    inscription = r;
+    return r.pushManager ? r.pushManager.getSubscription() : null;
+  }).then(a => { if (a && Notification.permission === 'granted') cloche.classList.add('actif'); })
+    .catch(() => {});
+}
+function b64(cle) {
+  const s = (cle + '='.repeat((4 - cle.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
+cloche.onclick = async () => {
+  const autonome = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (!('Notification' in window) || !inscription || !inscription.pushManager) {
+    dire(autonome ? 'Notifications indisponibles sur cet appareil (iOS 16.4 minimum).'
+                  : 'Ouvre ARIA depuis son icône d’écran d’accueil pour activer les notifications.');
+    return;
+  }
+  if (await Notification.requestPermission() !== 'granted') {
+    dire('Notifications refusées : Réglages › Notifications › ' + NOM + '.'); return;
+  }
+  try {
+    const {cle} = await (await fetch('/push/cle', {credentials: 'same-origin'})).json();
+    const abonnement = await inscription.pushManager.subscribe({userVisibleOnly: true,
+                                                                 applicationServerKey: b64(cle)});
+    const r = await fetch('/push/abonnement', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(abonnement)});
+    if ((await r.json()).ok) { cloche.classList.add('actif'); dire('Notifications activées.'); }
+    else dire('Abonnement refusé.');
+  } catch (e) { dire('Abonnement impossible : ' + e.message); }
 };
 
 // --- le micro : un toucher pour parler, un second pour envoyer (HTTPS obligatoire) ---

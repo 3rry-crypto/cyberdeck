@@ -914,8 +914,16 @@ class Aria:
             self.notifier(message, critique=niveau == "critique")
 
     def notifier(self, message: str, critique: bool = False) -> None:
-        """Notification du bureau : on la voit même si la fenêtre d'ARIA est cachée."""
-        if not self.surveillance.r.get("notification", True) or not shutil.which("notify-send"):
+        """Notification du bureau : on la voit même si la fenêtre d'ARIA est cachée.
+        Aussi sur le téléphone s'il s'est abonné (aria_push, bouton 🔔 de la page mobile)."""
+        if not self.surveillance.r.get("notification", True):
+            return
+        try:
+            import aria_push
+            aria_push.envoyer(self.config["nom_ia"], message)
+        except Exception:
+            pass
+        if not shutil.which("notify-send"):
             return
         try:
             subprocess.Popen(["notify-send", "-a", self.config["nom_ia"], "-u",

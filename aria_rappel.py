@@ -35,6 +35,11 @@ else:
 if shutil.which("notify-send"):
     subprocess.run(["notify-send", "-u", "critical", "-a", nom_ia, "-i", "alarm-symbolic",
                     f"⏰ {nom_ia}", ecrit], capture_output=True, timeout=10)
+try:   # et sur le téléphone, s'il s'est abonné (même ARIA fermée)
+    import aria_push  # noqa: E402
+    aria_push.envoyer(f"⏰ {nom_ia}", ecrit, attendre=True)
+except Exception:
+    pass
 
 # 2. La voix
 reglages = config.get("voix", {})
