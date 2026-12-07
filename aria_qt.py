@@ -822,6 +822,7 @@ class FenetreAria(QMainWindow):
         super().__init__()
         self.pont = Pont()
         self.mobile = None        # serveur du téléphone (aria_mobile), lancé avec le moteur
+        self.voix_au_telephone = False   # dernier message venu du téléphone : la voix y part, le PC se tait
         self.fil_principal = threading.get_ident()
         self.file: queue.Queue = queue.Queue()
         self.passer_ecriture = threading.Event()
@@ -1254,7 +1255,7 @@ class FenetreAria(QMainWindow):
             import aria_mobile
             self.mobile = aria_mobile.ServeurMobile(
                 reglages, self.moteur.config["nom_ia"],
-                lambda texte: self.depuis_moteur(self.envoyer, texte),
+                lambda texte: self.depuis_moteur(self.envoyer, texte, True, True),
                 self._transcrire_mobile)
             self.mobile.au_connexion = self._telephone_ouvert
             self.mobile.demarrer()
@@ -1264,6 +1265,9 @@ class FenetreAria(QMainWindow):
             return
         import aria_voix
         aria_voix.Parole.ecouteurs.append(self.mobile.audio)   # la voix est chargée plus tard, dans le moteur
+        # Le PC se tait quand on parle depuis le téléphone, tant que la page y est ouverte.
+        aria_voix.Parole.joue_sur_pc = staticmethod(
+            lambda: not (self.voix_au_telephone and self.mobile and self.mobile.connecte()))
         # Après l'écran de démarrage (qui efface la discussion) ; « téléphone » le remontre ensuite.
         QTimer.singleShot(6000, self.montrer_qr_mobile)
 
@@ -1275,6 +1279,7 @@ class FenetreAria(QMainWindow):
         if (reglages.get("auto", True) and maintenant.hour >= reglages.get("heure_matin", 5)
                 and self.moteur.memoire.get("briefing_du") != maintenant.date().isoformat()):
             time.sleep(1.5)   # le temps que la page s'affiche
+            self.voix_au_telephone = True   # le point du matin se dit sur le téléphone
             self.file.put((BRIEFING, None))
 
     def _transcrire_mobile(self, pcm: bytes) -> str | None:
@@ -1340,7 +1345,9 @@ class FenetreAria(QMainWindow):
             self.icone_veille.hide()
         QApplication.quit()
 
-    def envoyer(self, texte: str, afficher: bool = True) -> None:
+    def envoyer(self, texte: str, afficher: bool = True, depuis_telephone: bool = False) -> None:
+        # La voix suit l'appareil : ARIA répond là où on vient de lui parler.
+        self.voix_au_telephone = depuis_telephone
         if aria_core.normaliser(texte) in ("telephone", "mon telephone", "qr code", "qr", "iphone", "mobile"):
             self.montrer_qr_mobile()
             self.saisie.setFocus()

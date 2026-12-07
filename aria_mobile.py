@@ -134,12 +134,13 @@ class ServeurMobile:
         return tampon.getvalue()
 
     # -- ce que dit ARIA (appelé depuis aria_qt / aria_voix) -------------------
-    def _diffuser(self, evenement: dict, garder: bool = False) -> None:
+    def _diffuser(self, evenement: dict, garder: bool = False, dernier_seulement: bool = False) -> None:
         donnees = json.dumps(evenement, ensure_ascii=False)
         with self._verrou:
             if garder:
                 self._historique.append(donnees)
-            for q in list(self._clients):
+            # La voix ne va qu'à la page ouverte en dernier : deux pages (onglet Safari + icône) = son doublé.
+            for q in (self._clients[-1:] if dernier_seulement else list(self._clients)):
                 try:
                     q.put_nowait(donnees)
                 except queue.Full:
@@ -161,6 +162,10 @@ class ServeurMobile:
             self._historique.clear()
         self._diffuser({"t": "effacer"})
 
+    def connecte(self) -> bool:
+        """Une page est ouverte sur le téléphone en ce moment."""
+        return bool(self._clients)
+
     def audio(self, donnees: bytes, frequence: int, canaux: int, generation: int) -> None:
         """Un morceau de voix de Piper : le téléphone le joue s'il est connecté."""
         if not self._clients:
@@ -171,7 +176,7 @@ class ServeurMobile:
             self._audios[num] = en_wav(donnees, frequence, canaux)
             while len(self._audios) > 40:
                 self._audios.popitem(last=False)
-        self._diffuser({"t": "audio", "id": num, "gen": generation})
+        self._diffuser({"t": "audio", "id": num, "gen": generation}, dernier_seulement=True)
 
     def transcrire_enregistrement(self, son: bytes) -> tuple[str, str]:
         """(texte, erreur) : décode l'enregistrement du téléphone avec ffmpeg, puis Whisper."""
@@ -425,7 +430,10 @@ function activerSon() {
 btnSon.onclick = activerSon;
 const enAttenteSon = [];
 
+const dejaJoues = new Set();   // un même morceau de voix n'est jamais joué deux fois
 async function jouer(id, gen) {
+  if (dejaJoues.has(id)) return;
+  if (ctx) dejaJoues.add(id);
   if (!ctx) {                          // iPhone : le son attend un premier toucher
     enAttenteSon.push([id, gen]);
     if (enAttenteSon.length > 30) enAttenteSon.shift();
@@ -512,6 +520,8 @@ micro.onclick = async () => {
   morceaux = [];
   enregistreur.ondataavailable = e => { if (e.data.size) morceaux.push(e.data); };
   enregistreur.onstop = async () => {
+    // on rend le micro tout de suite : micro ouvert, iOS bascule en mode appel (écho, son bizarre)
+    flux.getTracks().forEach(t => t.stop()); flux = null;
     etatMicro('attente'); dire('Je transcris…');
     try {
       const r = await fetch('/ecoute', {method:'POST', credentials:'same-origin',

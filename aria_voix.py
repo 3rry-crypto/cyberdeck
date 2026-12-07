@@ -120,6 +120,8 @@ class DecoupeurPhrases:
 class Parole:
     # Autres endroits où jouer la voix (le téléphone, aria_mobile) : f(octets_int16, frequence, canaux, generation)
     ecouteurs: list = []
+    # La voix suit l'appareil : renvoie faux quand on parle depuis le téléphone (réglé par aria_qt).
+    joue_sur_pc = staticmethod(lambda: True)
 
     def __init__(self, reglages: dict):
         self.nom_voix = reglages.get("voix_piper", "fr_FR-siwis-medium")
@@ -231,20 +233,27 @@ class Parole:
                 self._occupee.clear()
 
     def _prononcer(self, texte: str, generation: int) -> None:
+        try:
+            ici = Parole.joue_sur_pc()   # faux : on parle au téléphone, le PC se tait
+        except Exception:
+            ici = True
         for morceau in self._voix.synthesize(texte, syn_config=self._reglage):
             if generation != self._generation:
                 return
+            if not ici:
+                for ecouteur in self.ecouteurs:
+                    try:
+                        ecouteur(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels, generation)
+                    except Exception:
+                        pass
+                continue
             if self._processus is None or self._processus.poll() is not None:
                 self._processus = subprocess.Popen(
                     [self.lecteur, "-q", "-t", "raw", "-f", "S16_LE",
                      "-r", str(morceau.sample_rate), "-c", str(morceau.sample_channels)],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self._noter_enveloppe(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels)
-            for ecouteur in self.ecouteurs:   # ex. le téléphone (aria_mobile)
-                try:
-                    ecouteur(morceau.audio_int16_bytes, morceau.sample_rate, morceau.sample_channels, generation)
-                except Exception:
-                    pass
+            # La voix ne part au téléphone que lorsqu'on lui parle depuis le téléphone (plus de son doublé).
             try:
                 self._processus.stdin.write(morceau.audio_int16_bytes)
                 self._processus.stdin.flush()
