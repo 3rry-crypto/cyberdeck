@@ -84,7 +84,7 @@ def ajouter(comptes: list[dict]) -> None:
             ids = aria_agenda._identifiants_propres()
         except Exception:
             ids = None
-        if ids and demander(f"\nJ'ai déjà le mot de passe pour app de ton agenda iCloud ({ids[0]}), et il marche. "
+        if ids and demander(f"\nJ'ai déjà le mot de passe pour app de ton agenda iCloud ({ids[0]}). "
                             "Le réutiliser pour les mails ? (o/n)", "o").lower().startswith("o"):
             deja = ids[1]
     visible = None
