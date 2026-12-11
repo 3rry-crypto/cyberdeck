@@ -51,9 +51,21 @@ def ajouter(comptes: list[dict]) -> None:
             compte["verifier_certificat"] = modele["verifier_certificat"]
         print("\n⚠ " + modele["aide"])
     compte["adresse"] = demander("\nAdresse e-mail")
+    compte["adresse"] = compte["adresse"].strip().lower()
     if "@" not in compte["adresse"]:
         print("Ce n'est pas une adresse e-mail.")
         return
+    # « @icloud.py » au lieu de « @icloud.com » : une faute de frappe fait échouer la connexion
+    domaines = {"icloud": ("icloud.com", "me.com", "mac.com"), "gmail": ("gmail.com", "googlemail.com")}
+    domaine = compte["adresse"].split("@", 1)[1]
+    if genre in domaines and domaine not in domaines[genre]:
+        proche = next((d for d in domaines[genre] if d.split(".")[0] == domaine.split(".")[0]), None)
+        if proche:
+            print(f"⚠ « @{domaine} » : tu voulais sûrement dire « @{proche} ». Je corrige.")
+            compte["adresse"] = compte["adresse"].split("@")[0] + "@" + proche
+        elif not demander(f"⚠ « @{domaine} » n'est pas une adresse {compte['nom']} habituelle "
+                          f"({', '.join(domaines[genre])}). Continuer quand même ? (o/n)", "n").lower().startswith("o"):
+            return
     if genre == "proton":
         port = demander("Port IMAP affiché dans Bridge", "1143")
         compte["port"] = int(port)
