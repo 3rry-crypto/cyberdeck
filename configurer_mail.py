@@ -76,15 +76,33 @@ def ajouter(comptes: list[dict]) -> None:
         compte["nom"] = f"{compte['nom']} {compte['adresse'].split('@')[0]}"
     print("\nAstuce : pour COLLER dans ce terminal, c'est Ctrl+Maj+V (ou clic droit › Coller),"
           " pas Ctrl+V.")
-    visible = demander("Afficher le mot de passe pendant que tu le tapes ? (o/n)", "o").lower().startswith("o")
+    # L'agenda iCloud a déjà un mot de passe pour app qui marche : il sert aussi pour les mails.
+    deja = None
+    if genre == "icloud":
+        try:
+            import aria_agenda
+            ids = aria_agenda._identifiants_propres()
+        except Exception:
+            ids = None
+        if ids and demander(f"\nJ'ai déjà le mot de passe pour app de ton agenda iCloud ({ids[0]}), et il marche. "
+                            "Le réutiliser pour les mails ? (o/n)", "o").lower().startswith("o"):
+            deja = ids[1]
+    visible = None
     nombre = None
     restants = 3
     while restants:
         try:
-            if visible:
-                mdp = input("Mot de passe (d'application) : ")
+            if deja:
+                mdp, deja = deja, None
+                print("Je prends le mot de passe de l'agenda.")
             else:
-                mdp = getpass.getpass("Mot de passe (d'application) — il ne s'affiche pas : ")
+                if visible is None:
+                    visible = demander("Afficher le mot de passe pendant que tu le tapes ? (o/n)",
+                                       "o").lower().startswith("o")
+                if visible:
+                    mdp = input("Mot de passe (d'application) : ")
+                else:
+                    mdp = getpass.getpass("Mot de passe (d'application) — il ne s'affiche pas : ")
         except (EOFError, KeyboardInterrupt):
             print()
             return
