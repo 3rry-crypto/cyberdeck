@@ -116,9 +116,7 @@ def ajouter(comptes: list[dict]) -> None:
         attendu = {"gmail": "16 lettres", "icloud": "19 caractères avec les tirets (xxxx-xxxx-xxxx-xxxx)"}.get(genre)
         print(f"Reçu : {len(mdp)} caractères" + (f" (attendu : {attendu})." if attendu else "."))
         print("Test de la connexion…")
-        essais = [mdp]
-        if genre == "icloud" and "-" in mdp:
-            essais.append(mdp.replace("-", ""))   # au cas où, sans les tirets
+        essais = [mdp]   # un seul essai par mot de passe : trop d'échecs et Apple bloque un moment
         erreur = None
         for variante in essais:
             try:
@@ -134,6 +132,8 @@ def ajouter(comptes: list[dict]) -> None:
         if nombre is not None:
             break
         print(f"✘ Échec : {erreur}")
+        if genre == "icloud":
+            diagnostic_icloud(compte["adresse"], mdp)
         restants -= 1
         if restants:
             print(f"Vérifie le mot de passe et réessaie (il te reste {restants} essai{'s' if restants > 1 else ''}).")
@@ -145,6 +145,30 @@ def ajouter(comptes: list[dict]) -> None:
     comptes.append(compte)
     m.sauver_comptes(comptes)
     print(f"✔ Compte enregistré. Mot de passe rangé dans {ou}.")
+
+
+def diagnostic_icloud(adresse: str, mdp: str) -> None:
+    """Le même mot de passe ouvre-t-il l'agenda (CalDAV) ? Ça dit d'où vient le refus des mails."""
+    try:
+        import aria_agenda
+        aria_agenda.decouvrir((adresse, mdp))
+    except Exception as e:
+        texte = str(e)
+        if "refuse" in texte:
+            print("  → Diagnostic : Apple refuse AUSSI ce mot de passe pour l'agenda. Il a été révoqué "
+                  "(c'est le cas de tous quand on change le mot de passe de son compte Apple).\n"
+                  "    Crée un nouveau mot de passe pour app sur https://account.apple.com, puis relance "
+                  "configurer_mail.py ET configurer_agenda.py.")
+        else:
+            print(f"  → Diagnostic impossible ({texte}).")
+        return
+    print("  → Diagnostic : ce mot de passe ouvre bien ton AGENDA, mais Apple le refuse pour les MAILS.\n"
+          "    Causes possibles :\n"
+          "    1. iCloud Mail est désactivé : sur l'iPhone, Réglages › ton nom › iCloud › iCloud Mail "
+          "(« Utiliser sur cet iPhone » activé).\n"
+          "    2. Trop d'essais ratés (ARIA a réessayé l'ancien mot de passe toutes les 5 min) : Apple "
+          "bloque les mails un moment. Attends une heure, puis réessaie UNE fois.\n"
+          "    3. Ce n'est pas l'adresse principale de tes mails iCloud (regarde l'expéditeur de tes mails envoyés).")
 
 
 def retirer(comptes: list[dict]) -> None:
