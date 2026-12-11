@@ -145,6 +145,22 @@ def ajouter(comptes: list[dict]) -> None:
     comptes.append(compte)
     m.sauver_comptes(comptes)
     print(f"✔ Compte enregistré. Mot de passe rangé dans {ou}.")
+    if genre == "icloud":
+        # Le même mot de passe pour app sert à l'agenda : on le met à jour d'un coup, après vérification.
+        try:
+            import aria_agenda
+            ids = aria_agenda._identifiants_propres()
+        except Exception:
+            ids, aria_agenda = None, None
+        if aria_agenda and (not ids or ids[1] != mdp) and demander(
+                "Utiliser aussi ce mot de passe pour ton AGENDA iCloud ? (o/n)", "o").lower().startswith("o"):
+            ident = ids[0] if ids else compte["adresse"]
+            try:
+                aria_agenda.decouvrir((ident, mdp))
+                aria_agenda.enregistrer_identifiants(ident, mdp)
+                print("✔ Agenda iCloud mis à jour : F10 dans ARIA pour vérifier.")
+            except Exception as e:
+                print(f"✘ Agenda pas mis à jour : {e}")
 
 
 def diagnostic_icloud(adresse: str, mdp: str) -> None:
