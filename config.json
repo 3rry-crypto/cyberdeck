@@ -70,6 +70,7 @@
   },
   "personnalite": {
     "tutoiement": true,
+    "genre_operateur": "m",
     "caractere": "calme, serviable, un peu mystérieuse, avec une touche d'humour",
     "histoire": [
       "Tu t'appelles {ia}.",
@@ -188,9 +189,17 @@
     "heure_debut": 9,
     "heure_fin": 23,
     "batterie_min": 40,
-    "themes": ["développement de jeux vidéo avec raylib et C++", "univers cyberpunk",
-               "intelligence artificielle locale (Ollama, petits modèles)"],
-    "mots_prives": ["Mana World", "Écho", "WRAITH", "LuneTube"]
+    "themes": [
+      "développement de jeux vidéo avec raylib et C++",
+      "univers cyberpunk",
+      "intelligence artificielle locale (Ollama, petits modèles)"
+    ],
+    "mots_prives": [
+      "Mana World",
+      "Écho",
+      "WRAITH",
+      "LuneTube"
+    ]
   },
   "agenda": {
     "calendrier": ""
@@ -213,5 +222,9 @@
     "actualites": true,
     "sources_actualites": 2,
     "batterie_faible": 30
+  },
+  "mobile": {
+    "actif": true,
+    "port": 8765
   }
 }

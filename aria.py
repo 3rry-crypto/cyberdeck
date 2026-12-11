@@ -58,6 +58,7 @@ import aria_web
 import aria_veille_web
 import aria_curiosite
 import aria_document
+import aria_github
 import aria_fiche
 import aria_briefing
 import aria_jeu
@@ -308,6 +309,8 @@ class Aria:
         self.intentions = [
             # un document Markdown écrit par elle (avant « résume », « compare »…)
             (self.MOTS_DOCUMENT, self.cmd_document),
+            # lire un dépôt GitHub (lecture seule) : README, fichiers, commits, PR, recherche
+            (self.MOTS_GITHUB, self.cmd_github),
             # avant « fais le ménage » (disques) : le ménage de SA mémoire, et ta fiche
             (["menage de ta memoire", "menage dans ta memoire", "menage de tes souvenirs", "menage dans tes souvenirs",
               "range ta memoire", "range tes souvenirs", "ranger ta memoire", "nettoie ta memoire",
@@ -679,7 +682,7 @@ class Aria:
                                     self.cmd_offres_emploi, self.cmd_mode_charge,
                                     self.cmd_recherche_web, self.cmd_agenda, self.cmd_journal_web,
                                     self.cmd_curiosite, self.cmd_menage_memoire, self.cmd_fiche, self.cmd_sites, self.cmd_surveiller, self.cmd_comparer, self.cmd_rdv,
-                                    self.cmd_document,
+                                    self.cmd_document, self.cmd_github,
                                     self.cmd_vocabulaire,
                                     self.cmd_config_mail,
                                     self.cmd_sante_batterie)
@@ -755,7 +758,9 @@ class Aria:
         # 0. Un lien collé (« résume https://… ») : ARIA lit la page et la résume.
         lien = re.search(r"https?://[^\s<>\"']+", original or "")
         if lien and getattr(self, "web_actif", True):
-            if contient(sans_nom, self.MOTS_SURVEILLER):     # « surveille le prix de https://… »
+            if "github.com/" in lien.group(0):               # un dépôt : lu par l'API (même privé)
+                self.cmd_github(sans_nom)
+            elif contient(sans_nom, self.MOTS_SURVEILLER):     # « surveille le prix de https://… »
                 self.cmd_surveiller(sans_nom)
             else:
                 self.cmd_page(lien.group(0).rstrip(".,;)»"), original)
@@ -2468,6 +2473,87 @@ class Aria:
             return
         self.voix.parler(f"📝 C'est écrit : {chemin.name}, dans Documents › ARIA. Je te l'ouvre.")
         aria_document.ouvrir(chemin)
+
+    MOTS_GITHUB = ["github", "git hub", "mon depot", "du depot", "le depot", "dans le depot", "sur le depot",
+                   "mes commits", "derniers commits", "dernier commit", "les commits", "pull request",
+                   "pull requests", "mes pr", "les pr", "demandes de fusion"]
+
+    def cmd_github(self, phrase: str) -> None:
+        """Lire un dépôt GitHub, sans jamais rien y écrire : README, un fichier, un dossier, la liste des
+        fichiers, les derniers commits, les PR, les branches, ou les fichiers qui contiennent un mot."""
+        if self._web_coupe():
+            return
+        reglages = self.config.get("github", {})
+        brute = getattr(self, "phrase_brute", "") or self.derniere_entree or phrase
+        q = aria_github.comprendre(brute, reglages.get("depot", aria_github.DEPOT_DEFAUT))
+        depot, branche = q["depot"], q["branche"]
+        utilisateur = self.memoire.get("utilisateur") or "opérateur"
+
+        def montrer(entete: str, corps: str = "") -> None:
+            """Une phrase courte dite à voix haute, et le contenu (code, listes) seulement affiché :
+            la voix ne lit pas 200 lignes de C++, et les crochets du code ne cassent pas l'affichage."""
+            self.voix.parler(entete, brut=True)
+            if corps:
+                console.print(corps, style="cyan", markup=False, highlight=False)
+
+        try:
+            with console.status(f"[cyan]🐙 Je lis {depot} sur GitHub…[/]", spinner="dots"):
+                if q["type"] == "commits":
+                    lignes = [f"{c['date']} · {c['sha']} · {c['message']}" for c in aria_github.commits(depot, branche)]
+                    entete = f"Derniers commits de {depot}" + (f" (branche {branche})" if branche else "")
+                    montrer(entete + " :", "\n".join(lignes)) if lignes else montrer("Aucun commit trouvé.")
+                    return
+                if q["type"] == "pr":
+                    prs = aria_github.pull_requests(depot)
+                    montrer("Aucune pull request ouverte." if not prs else
+                            f"{len(prs)} pull request(s) ouverte(s) sur {depot} :", "\n".join(
+                                f"#{p['numero']} · {p['titre']} ({p['branche']} → {p['vers']})" for p in prs))
+                    return
+                if q["type"] == "branches":
+                    montrer(f"Branches de {depot} : " + ", ".join(aria_github.branches(depot)) + ".")
+                    return
+                if q["type"] == "chercher":
+                    trouves = aria_github.chercher(depot, q["terme"])
+                    montrer(f"« {q['terme']} » apparaît dans {len(trouves)} fichier(s) :", "\n".join(trouves)) if trouves else montrer(
+                        f"Je ne trouve « {q['terme']} » nulle part dans {depot} "
+                        "(la recherche GitHub ignore les fichiers très récents ou très gros).")
+                    return
+                if q["type"] == "arbre":
+                    chemins = aria_github.arbre(depot, branche)
+                    dossiers = sorted({c.split("/")[0] + ("/" if "/" in c else "") for c in chemins})
+                    montrer(f"{depot} : {len(chemins)} fichiers. Pour un dossier : « les fichiers du dossier src "
+                            "sur github ».", "À la racine : " + ", ".join(dossiers[:60]))
+                    return
+                if q["type"] == "dossier":
+                    montrer(f"Le dossier {q['chemin']} :", aria_github.fichier(depot, q["chemin"], branche))
+                    return
+                if q["type"] == "fichier":
+                    titre, contenu = f"le fichier {q['chemin']} du dépôt {depot}", \
+                        aria_github.fichier(depot, q["chemin"], branche)
+                else:
+                    titre, contenu = f"le README du dépôt {depot}", aria_github.readme(depot)
+        except aria_github.GithubIndisponible as e:
+            conseil = "" if aria_github._jeton() else (
+                " Pour un dépôt privé, range un jeton GitHub en lecture seule : "
+                "secret-tool store --label=\"GitHub ARIA\" service github utilisateur aria")
+            self.voix.parler(f"Je n'ai pas pu lire GitHub : {e}.{conseil}", style="yellow", brut=True)
+            return
+        # Une simple lecture (« lis… », « montre… ») sans question : on affiche le début, sans le modèle
+        mots = normaliser(brute)
+        question = not re.match(r"^(aria )?(lis|lire|montre|affiche|ouvre)\b", mots) or "?" in brute
+        extrait, coupe = aria_github.couper(contenu, q.get("terme", ""))
+        if not question or not self.cerveau_pret:
+            apercu, _ = aria_github.couper(contenu, maxi=2500)
+            montrer(f"📄 {titre[:1].upper() + titre[1:]} :"
+                    + (" (le début seulement ; pose-moi une question dessus)" if len(contenu) > 2500 else ""), apercu)
+            return
+        try:
+            with console.status("[cyan]🐙 Je lis et je réfléchis…[/]", spinner="dots"):
+                reponse = self._demander_modele(aria_github.consigne(brute, titre, extrait, coupe, utilisateur), 500)
+        except CerveauIndisponible as e:
+            self.voix.parler(f"J'ai lu le fichier, mais le modèle ne répond pas ({e}).", style="yellow", brut=True)
+            return
+        self.voix.parler(reponse or "Le modèle ne m'a rien rendu d'utilisable. Reformule ta question ?", brut=True)
 
     def cmd_comparer(self, phrase: str) -> None:
         """« compare le Steam Deck et la ROG Ally » : 2 recherches, les meilleures pages lues, un tableau."""
