@@ -83,6 +83,8 @@ def _secrets_fichier() -> dict:
 
 def enregistrer_mot_de_passe(compte: dict, mot_de_passe: str) -> str:
     """Range le mot de passe ; renvoie où il a été rangé."""
+    if compte.get("type") == "icloud":
+        lever_pause_icloud()
     if shutil.which("secret-tool"):
         r = subprocess.run(["secret-tool", "store", f"--label=ARIA : {compte['nom']} ({compte['adresse']})",
                             "service", SERVICE, "compte", compte["adresse"]],
@@ -116,7 +118,48 @@ def oublier_mot_de_passe(compte: dict) -> None:
 
 # ---------------------------------------------------------------- IMAP
 
+# ---------------------------------------------------------------- pause de sécurité iCloud
+# Quand Apple refuse le mot de passe pour app (supprimé, révoqué…), ARIA arrête de réessayer
+# pendant 24 h : des dizaines d'échecs d'affilée font bloquer le compte Apple.
+
+FICHIER_PAUSE_ICLOUD = DOSSIER_MEMOIRE / "icloud_pause.json"
+DUREE_PAUSE_ICLOUD = 24 * 3600
+
+
+def pause_icloud() -> float:
+    """Secondes restantes de pause iCloud (0 = pas de pause)."""
+    try:
+        fin = json.loads(FICHIER_PAUSE_ICLOUD.read_text(encoding="utf-8"))["jusqua"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    return max(0.0, fin - datetime.now().timestamp())
+
+
+def mettre_icloud_en_pause() -> None:
+    DOSSIER_MEMOIRE.mkdir(parents=True, exist_ok=True)
+    FICHIER_PAUSE_ICLOUD.write_text(json.dumps(
+        {"jusqua": datetime.now().timestamp() + DUREE_PAUSE_ICLOUD}), encoding="utf-8")
+
+
+def lever_pause_icloud() -> None:
+    try:
+        FICHIER_PAUSE_ICLOUD.unlink()
+    except OSError:
+        pass
+
+
+def message_pause_icloud() -> str:
+    fin = datetime.now() + timedelta(seconds=pause_icloud())
+    return ("iCloud : en pause jusqu'à " + fin.strftime("%H:%M") + (" demain" if fin.date() != datetime.now().date()
+            else "") + ", car Apple a refusé le mot de passe pour app (je ne réessaie pas pour ne pas faire "
+            "bloquer ton compte). Crée un nouveau mot de passe pour app et relance configurer_mail.py")
+
+
 def connexion(compte: dict, mdp: str | None = None) -> imaplib.IMAP4:
+    en_fond = mdp is None            # mot de passe rangé (ARIA) et pas un test de configurer_mail.py
+    icloud = compte.get("type") == "icloud"
+    if en_fond and icloud and pause_icloud():
+        raise ErreurMail(message_pause_icloud())
     mdp = mdp or mot_de_passe(compte)
     if not mdp:
         raise ErreurMail(f"je n'ai pas le mot de passe de {compte['nom']} (relance configurer_mail.py)")
@@ -147,6 +190,8 @@ def connexion(compte: dict, mdp: str | None = None) -> imaplib.IMAP4:
         imap.logout()
     except (OSError, imaplib.IMAP4.error):
         pass
+    if en_fond and icloud:
+        mettre_icloud_en_pause()
     raise ErreurMail(f"{compte['nom']} : connexion refusée ({erreur}). Le mot de passe d'application a "
                      "peut-être été supprimé ou changé : crées-en un nouveau et relance configurer_mail.py")
 

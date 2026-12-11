@@ -87,6 +87,8 @@ def ajouter(comptes: list[dict]) -> None:
         if ids and demander(f"\nJ'ai déjà le mot de passe pour app de ton agenda iCloud ({ids[0]}). "
                             "Le réutiliser pour les mails ? (o/n)", "o").lower().startswith("o"):
             deja = ids[1]
+    if genre == "icloud" and m.pause_icloud():
+        m.lever_pause_icloud()   # tu réessaies toi-même : la pause de sécurité d'ARIA est levée
     visible = None
     nombre = None
     restants = 3

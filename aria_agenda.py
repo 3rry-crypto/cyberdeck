@@ -87,6 +87,8 @@ def enregistrer_identifiants(ident: str, mdp: str) -> None:
                         "service", SERVICE, "compte", ident], input=mdp, text=True, capture_output=True)
     if r.returncode != 0:
         raise ErreurAgenda(f"Le trousseau a refusé : {r.stderr.strip()}")
+    import aria_mail
+    aria_mail.lever_pause_icloud()
     reglages = _lire_reglages()
     reglages.update({"identifiant": ident, "calendriers": []})
     _sauver_reglages(reglages)
@@ -106,7 +108,20 @@ def _sauver_reglages(reglages: dict) -> None:
 
 # ---------------------------------------------------------------- CalDAV
 
+def _verifier_pause() -> None:
+    import aria_mail
+    if aria_mail.pause_icloud():
+        raise ErreurAgenda(aria_mail.message_pause_icloud().replace("configurer_mail.py",
+                           "configurer_mail.py (il met aussi l'agenda à jour)"))
+
+
+def _refus_401() -> None:
+    import aria_mail
+    aria_mail.mettre_icloud_en_pause()
+
+
 def _requete(methode: str, url: str, corps: str, auth: tuple[str, str], profondeur: str = "0") -> ET.Element:
+    _verifier_pause()
     jeton = base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode()
     req = urllib.request.Request(url, data=corps.encode(), method=methode, headers={
         "Authorization": f"Basic {jeton}", "Depth": profondeur,
@@ -115,6 +130,8 @@ def _requete(methode: str, url: str, corps: str, auth: tuple[str, str], profonde
         with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
             return ET.fromstring(r.read())
     except urllib.error.HTTPError as e:
+        if e.code == 401:
+            _refus_401()
         if e.code in (401, 403):
             raise ErreurAgenda("iCloud refuse la connexion : il faut ton identifiant Apple et un « mot de "
                                "passe pour app ». Lance : python3 configurer_agenda.py") from e
@@ -289,6 +306,7 @@ class ConflitAgenda(ErreurAgenda):
 
 def _http(methode: str, url: str, auth: tuple[str, str], corps: str | None = None,
           entetes: dict | None = None) -> tuple[int, dict, str]:
+    _verifier_pause()
     jeton = base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode()
     h = {"Authorization": f"Basic {jeton}", "User-Agent": "ARIA-cyberdeck/1.0", **(entetes or {})}
     req = urllib.request.Request(url, data=corps.encode() if corps is not None else None, method=methode, headers=h)
@@ -299,6 +317,8 @@ def _http(methode: str, url: str, auth: tuple[str, str], corps: str | None = Non
         if e.code == 412:
             raise ConflitAgenda("Ce rendez-vous a changé ailleurs (iPhone, Mac…) depuis que je l'ai lu : je n'ai "
                                 "rien modifié. Redemande-moi, je relirai l'agenda.") from e
+        if e.code == 401:
+            _refus_401()
         if e.code in (401, 403):
             raise ErreurAgenda("iCloud refuse : ce calendrier est peut-être en lecture seule pour toi, ou le mot "
                                "de passe pour app a changé.") from e
