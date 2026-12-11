@@ -136,6 +136,11 @@ def ajouter(comptes: list[dict]) -> None:
         print(f"✘ Échec : {erreur}")
         if genre == "icloud":
             diagnostic_icloud(compte["adresse"], mdp)
+            # Chaque échec compte pour Apple (mails + agenda) : un seul essai iCloud par lancement.
+            print("Je m'arrête là pour iCloud : chaque essai raté rallonge le blocage d'Apple.\n"
+                  "Si ton compte Apple est bloqué, AUCUN mot de passe ne marchera tant qu'il n'est pas "
+                  "débloqué : débloque-le d'abord, attends un peu, puis relance UNE fois.")
+            break
         restants -= 1
         if restants:
             print(f"Vérifie le mot de passe et réessaie (il te reste {restants} essai{'s' if restants > 1 else ''}).")
@@ -173,10 +178,11 @@ def diagnostic_icloud(adresse: str, mdp: str) -> None:
     except Exception as e:
         texte = str(e)
         if "refuse" in texte:
-            print("  → Diagnostic : Apple refuse AUSSI ce mot de passe pour l'agenda. Il a été révoqué "
-                  "(c'est le cas de tous quand on change le mot de passe de son compte Apple).\n"
-                  "    Crée un nouveau mot de passe pour app sur https://account.apple.com, puis relance "
-                  "configurer_mail.py ET configurer_agenda.py.")
+            print("  → Diagnostic : Apple refuse AUSSI ce mot de passe pour l'agenda. Soit il a été révoqué "
+                  "(c'est le cas de tous quand on change le mot de passe de son compte Apple), soit ton "
+                  "compte Apple est bloqué pour le moment (trop d'essais).\n"
+                  "    Une fois le compte débloqué, crée un nouveau mot de passe pour app sur "
+                  "https://account.apple.com, puis relance configurer_mail.py (il met aussi l'agenda à jour).")
         else:
             print(f"  → Diagnostic impossible ({texte}).")
         return
