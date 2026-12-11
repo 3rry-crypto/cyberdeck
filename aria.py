@@ -428,7 +428,8 @@ class Aria:
               "supprime tous les mails non lus", "supprime tous mes mails", "efface tous mes mails",
               "jette tous mes mails", "jette mes mails", "efface mes mails non lus", "supprime mes mails non lus",
               "efface les mails non lus", "efface tous les mails non lus", "comme lu", "comme lus",
-              "marque lu", "marque lus", "marquer lu", "marquer lus", "marque les lus", "en lu"], self.cmd_ranger),
+              "marque lu", "marque lus", "marquer lu", "marquer lus", "marque les lus", "en lu", "en lus",
+              "en lue", "en lues", "comme lue", "comme lues", "en mails lus", "en mail lu"], self.cmd_ranger),
             (["desabonne moi", "desabonner", "desabonnement", "desinscris moi", "me desinscrire",
               "me desabonner"], self.cmd_desabonner),
             (["par expediteur", "par expediteurs", "trie par expediteur", "qui m envoie le plus",
@@ -766,6 +767,11 @@ class Aria:
         # 0 bis. « lis le 2 », « résume le premier » juste après « mes mails »
         if self.mail_par_numero(sans_nom) or self.naviguer_mails(sans_nom):
             self.sujet_courant = "mails"
+            return
+        # « mets tous mes mails en lus », « passe-les en lus » : ranger, avant la liste des mails
+        if self.demande_marquer_lu(sans_nom):
+            self.sujet_courant = "mails"
+            self.cmd_ranger(sans_nom)
             return
         # 0 bis. Une action sur le deck (son, luminosité, dossiers, écran…) : confirmée.
         action = self.outils.comprendre(sans_nom)
@@ -1665,7 +1671,23 @@ class Aria:
         self.sujet_courant = "mails"
 
     MOTS_CORBEILLE = ("corbeille", "jette", "supprime", "efface")
-    MOTS_LU = ("marque", "marquer", "marques", "lu", "lus")
+    MOTS_LU = ("marque", "marquer", "marques", "lu", "lus", "lue", "lues")
+
+    def demande_marquer_lu(self, phrase: str) -> bool:
+        """« mets tous mes mails non lus en lus », « mets-les tous en mails lus », « passe le 3 en lu »."""
+        p = re.sub(r"\bnon lu(?:e|es|s)?\b", " ", phrase)          # « non lus » décrit les mails
+        if not re.search(r"\b(?:lu|lus|lue|lues)\b", p) or len(p.split()) > 16:
+            return False
+        if not re.search(r"\b(?:mets|met|mettre|marque|marquer|marques|passe|passer|rends|rendre|bascule)\b", p):
+            return False
+        # « en lus », « comme lus », ou le verbe « marquer » (« marque-les lus ») ;
+        # pas « mets le livre que j'ai lu sur la table »
+        if not (re.search(r"\b(?:en|comme)\s+(?:mails?\s+|messages?\s+)?(?:lu|lus|lue|lues)\b", p)
+                or re.search(r"\bmarqu(?:e|er|es)\b", p)):
+            return False
+        recent = (getattr(self, "sujet_precedent", None) == "mails"
+                  or time.time() - getattr(self, "moment_mails", 0) < 900)
+        return bool(re.search(r"\b(?:mails?|messages?|courriels?|e mails?)\b", p)) or recent
     MOTS_ARNAQUE = ("arnaque", "arnaques", "suspect", "suspects", "louche", "louches", "frauduleux")
     MOTS_SANS_SENS = {"mets", "met", "mettre", "a", "la", "le", "les", "l", "dans", "de", "d", "du", "des", "en",
                       "mail", "mails", "e", "message", "messages", "tous", "tout", "toutes", "ceux", "celui", "ces",
