@@ -62,22 +62,53 @@ def ajouter(comptes: list[dict]) -> None:
         comptes[:] = [c for c in comptes if c["adresse"] != compte["adresse"]]
     if len([c for c in comptes if c["nom"] == compte["nom"]]):
         compte["nom"] = f"{compte['nom']} {compte['adresse'].split('@')[0]}"
-    try:
-        mdp = getpass.getpass("Mot de passe (d'application) — il ne s'affiche pas : ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return
-    if genre == "gmail":
-        mdp = mdp.replace(" ", "")   # Google l'affiche en 4 groupes de 4 lettres
-    print("Test de la connexion…")
-    try:
-        imap = m.connexion(compte, mdp)
-        imap.select("INBOX", readonly=True)
-        _, donnees = imap.uid("search", None, "UNSEEN")
-        nombre = len((donnees[0] or b"").split())
-        m._fermer(imap)
-    except m.ErreurMail as e:
-        print(f"✘ Échec : {e}\nRien n'a été enregistré. Vérifie le mot de passe et réessaie.")
+    print("\nAstuce : pour COLLER dans ce terminal, c'est Ctrl+Maj+V (ou clic droit › Coller),"
+          " pas Ctrl+V.")
+    visible = demander("Afficher le mot de passe pendant que tu le tapes ? (o/n)", "o").lower().startswith("o")
+    nombre = None
+    restants = 3
+    while restants:
+        try:
+            if visible:
+                mdp = input("Mot de passe (d'application) : ")
+            else:
+                mdp = getpass.getpass("Mot de passe (d'application) — il ne s'affiche pas : ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        # On enlève les caractères invisibles (un Ctrl+V tapé par erreur, des espaces collés…)
+        mdp = "".join(c for c in mdp if c.isprintable()).strip()
+        if genre in ("gmail", "icloud"):
+            mdp = mdp.replace(" ", "")   # Google l'affiche en 4 groupes de 4 lettres
+        if not mdp:
+            print("Je n'ai rien reçu. Réessaie (Ctrl+Maj+V pour coller).")
+            continue
+        attendu = {"gmail": "16 lettres", "icloud": "19 caractères avec les tirets (xxxx-xxxx-xxxx-xxxx)"}.get(genre)
+        print(f"Reçu : {len(mdp)} caractères" + (f" (attendu : {attendu})." if attendu else "."))
+        print("Test de la connexion…")
+        essais = [mdp]
+        if genre == "icloud" and "-" in mdp:
+            essais.append(mdp.replace("-", ""))   # au cas où, sans les tirets
+        erreur = None
+        for variante in essais:
+            try:
+                imap = m.connexion(compte, variante)
+                imap.select("INBOX", readonly=True)
+                _, donnees = imap.uid("search", None, "UNSEEN")
+                nombre = len((donnees[0] or b"").split())
+                m._fermer(imap)
+                mdp = variante
+                break
+            except m.ErreurMail as e:
+                erreur = e
+        if nombre is not None:
+            break
+        print(f"✘ Échec : {erreur}")
+        restants -= 1
+        if restants:
+            print(f"Vérifie le mot de passe et réessaie (il te reste {restants} essai{'s' if restants > 1 else ''}).")
+    if nombre is None:
+        print("Rien n'a été enregistré.")
         return
     print(f"✔ Connexion réussie : {nombre} mail(s) non lu(s).")
     ou = m.enregistrer_mot_de_passe(compte, mdp)
