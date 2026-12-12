@@ -431,7 +431,8 @@ def a_la_deuxieme_personne(resume: str, utilisateur: str) -> str:
     cite = ""
     m = re.search(r"m'a demandé de retenir\s*:\s*(.*)$", resume, re.I | re.S)
     if m:                                   # ses propres mots, à la 1re personne : on les garde entre guillemets
-        cite = f"m'as demandé de retenir (ce sont tes mots) : « {m.group(1).strip().rstrip('.')} »."
+        cite = (f"m'as demandé de retenir (ce sont tes mots ; dedans, « tu / ton / ta / tes » = moi, ton IA) : "
+                f"« {m.group(1).strip().rstrip('.')} ».")
         resume = resume[:m.start()]
         if resume.strip().lower() == utilisateur.lower():
             resume = "tu "
@@ -469,6 +470,27 @@ def a_la_deuxieme_personne(resume: str, utilisateur: str) -> str:
     return t[:1].upper() + t[1:]
 
 
+_TU_VERS_JE = {"ton": "mon", "ta": "ma", "tes": "mes", "toi": "moi", "tien": "mien", "tienne": "mienne",
+               "tiens": "miens", "tiennes": "miennes"}
+
+
+def corriger_personnes(resume: str) -> str:
+    """Le résumé du journal est écrit par ARIA (« j3rry m'a dit… ») : un « ton / ta / tes / toi » ne peut
+    venir que des mots de l'utilisateur recopiés tels quels par le modèle, et il désigne ARIA.
+    Ex. « j3rry m'a dit que Gemma 3 dirige ton cerveau » → « … dirige mon cerveau ».
+    Sans ça, a_la_deuxieme_personne() le fait relire « tu m'as dit que Gemma 3 dirige ton cerveau »
+    et le modèle croit que c'est le cerveau de l'utilisateur. Les passages entre « » restent intacts."""
+    def remplacer(m):
+        mot = m.group(0)
+        nouveau = _TU_VERS_JE[mot.lower()]
+        return nouveau.capitalize() if mot[0].isupper() else nouveau
+
+    morceaux = re.split(r"(«[^»]*»)", resume)
+    return "".join(p if p.startswith("«") else
+                   re.sub(r"\b(ton|ta|tes|toi|tien|tienne|tiens|tiennes)\b", remplacer, p, flags=re.I)
+                   for p in morceaux)
+
+
 class CerveauIndisponible(Exception):
     pass
 
@@ -497,11 +519,16 @@ class Cerveau:
         self.bavardage = reglages.get("bavardage", "concise")  # concise / normale / bavarde
         self.relance = reglages.get("relance", False)          # finit parfois par une question
         self.budget_historique = reglages.get("budget_historique", 1800)   # jetons de mémoire courte
+        # Les modèles « qui réfléchissent » (qwen3, qwen3.5…) écrivent d'abord leur raisonnement :
+        # avec num_predict à 200, il mange tous les jetons et la réponse arrive vide. Coupé par défaut.
+        self.reflexion = bool(reglages.get("reflexion", False))
         self.historique: list[dict] = []   # mémoire courte (fil de la conversation), TELLE QU'ENVOYÉE
         self.session: list[dict] = []      # toute la session, pour le journal
 
     def _requete(self, chemin: str, donnees: dict | None = None, delai: float = 180) -> dict:
         url = self.adresse + chemin
+        if donnees is not None and chemin in ("/api/chat", "/api/generate") and not donnees.get("raw"):
+            donnees = {"think": self.reflexion, **donnees}
         corps = json.dumps(donnees).encode("utf-8") if donnees is not None else None
         req = urllib.request.Request(url, data=corps,
                                      headers={"Content-Type": "application/json"})
@@ -586,6 +613,8 @@ class Cerveau:
             f"Réponds TOUJOURS en français correct. {longueur} Pas de listes ni de mise en forme : "
             f"tes réponses sont lues à voix haute. {relance}{GARDE_FOUS} {TON} "
             "Tu fonctionnes hors ligne : tu n'as pas accès à internet.\n"
+            f"Ton modèle de langage (ton « cerveau ») est {self.modele}, qui tourne sur le deck via Ollama ; "
+            f"{utilisateur} est un humain, il n'a pas de modèle de langage.\n"
             f"Ce que tu sais de toi-même (c'est la seule vérité) : {histoire}\n"
             f"{naissance}"
             f"{fiche}"
@@ -725,6 +754,7 @@ class Cerveau:
             "model": self.modele,
             "messages": messages,
             "stream": True,
+            "think": self.reflexion,
             "options": {"num_predict": self.longueur_reponse(), "temperature": self.creativite},
         }).encode("utf-8")
         req = urllib.request.Request(self.adresse + "/api/chat", data=corps,
@@ -811,7 +841,9 @@ class Cerveau:
             f"Attention aux personnes : dans ses messages, « je / moi / mon » = {utilisateur}, et "
             "« tu / toi / ton » = toi, son IA ; dans le résumé, écris donc « moi » ou « je » pour toi "
             f"(jamais « lui » : « lui » = {utilisateur}). Exemple : « il aura les mêmes goûts que toi » → "
-            f"« {utilisateur} m'a dit qu'il aurait les mêmes goûts que moi ».\n"
+            f"« {utilisateur} m'a dit qu'il aurait les mêmes goûts que moi ». Autre exemple : « Gemma 3 est "
+            f"ton cerveau » → « {utilisateur} m'a dit que mon cerveau est Gemma 3 ». N'écris jamais « tu », "
+            "« ton », « ta », « tes » ni « toi » dans le résumé.\n"
             "Interdits : les adjectifs pour le décrire, les sentiments, les suppositions, et tout ce "
             "qui n'est pas écrit dans les messages.\n\n"
             "Exemple de messages :\n- Je m'appelle Léo et je suis en 1re\n- Tu peux m'aider pour "
@@ -832,7 +864,7 @@ class Cerveau:
         texte = rep.get("message", {}).get("content", "").strip().strip('"«» ')
         if normaliser(texte).startswith("rien"):
             return None  # rien d'utile : on n'encombre pas le journal
-        return texte or None
+        return corriger_personnes(texte) or None
 
 # --------------------------------------------------------------------------
 # Niveau 1 : compréhension par mots-clés

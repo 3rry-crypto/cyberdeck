@@ -4,7 +4,7 @@
   "vitesse_texte": 0.018,
   "ia_locale": {
     "active": true,
-    "modele": "gemma3:4b",
+    "modele": "qwen3.5:4b",
     "adresse": "http://localhost:11434",
     "souvenirs": 6,
     "longueur_max": 200,
@@ -19,7 +19,8 @@
     "afficher_souvenirs": true,
     "journal_tous_les": 6,
     "journal_apres_inactivite": 120,
-    "attente_demarrage": 20
+    "attente_demarrage": 20,
+    "reflexion": false
   },
   "voix": {
     "active": true,
